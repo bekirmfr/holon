@@ -25,7 +25,8 @@ import type { LogEntry } from "./server";
 
 /** What view mode replays a run with, and what it says of it: whether the replay ran the nodes
  *  the run's timeline ran (`ranSame`), and whether it reproduced the run (`verdict`, shown as
- *  "replay reproduces the run" or "replay differs from the run"). */
+ *  "replayed, the run gives what its record says" or "replayed, the run gives something other than
+ *  its record says"). */
 export function replayAsViewed(
   nodes: ReplayNode[],
   edges: ReplayEdge[],
@@ -62,6 +63,16 @@ export function replayAsViewed(
         return readsFromOutside(ev.capability_names(hash) as string[]);
       } catch {
         return true;
+      }
+    },
+    // A holon's outputs that answer a call made in it, which a route keeps as effects.
+    (node) => {
+      const body = (node as PrimitiveNodeType).data.body;
+      if (body.kind !== "Composite") return [];
+      try {
+        return ev.call_outputs(body.hash) as string[];
+      } catch {
+        return [];
       }
     },
   );

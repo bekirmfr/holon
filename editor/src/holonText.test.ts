@@ -163,8 +163,10 @@ route.post("/j", (req) => concat(shout(req.json.words), "-", "!"))
     const c = (doc.nodes as PrimitiveNodeType[]).find((n) => n.data.name === "concat")!;
     expect(c.data.inputs.map((p) => p.name)).toEqual(["a", "b", "c"]);
     const s = (doc.nodes as PrimitiveNodeType[]).find((n) => n.data.name === "shout")!;
-    expect(s.data.inputs.map((p) => p.name)).toEqual(["words"]);
-    expect(s.data.outputs.map((p) => p.name)).toEqual(["said"]);
+    // Beside them, the trigger it is reached by and its failure: `words.toUpperCase()` reads
+    // `words` first, which can fail, as a function whose step can fail is (stage 3 steps 6, 8).
+    expect(s.data.inputs.map((p) => p.name)).toEqual(["words", "trigger"]);
+    expect(s.data.outputs.map((p) => p.name)).toEqual(["said", "failed"]);
     expect(printHolon("joined", doc, ev)).toContain("function shout(words) {");
   });
 

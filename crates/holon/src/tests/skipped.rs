@@ -27,7 +27,9 @@ const ORIGINS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("a read that found nothing", "{S}\nreturn \"end\"", "notes[\"none\"]", r#"{}"#, Some("read")),
     ("a field the request lacks", "{S}\nreturn \"end\"", "req.json.v", r#"{}"#, Some("missing")),
     ("a field of a field", "{S}\nreturn \"end\"", "req.json.a.b", r#"{"a":{}}"#, Some("missing")),
-    ("a body that isn't JSON", "{S}\nreturn \"end\"", "req.json.v", "not json", Some("missing")),
+    // A read of a part of no value fails (stage 3 step 4): `req.json` of a body that isn't JSON
+    // is nothing, so `.v` fails and the effect's line isn't reached, as below a throw.
+    ("a body that isn't JSON", "{S}\nreturn \"end\"", "req.json.v", "not json", None),
     ("an if not taken", "if (req.json.c) {\n{S}\n}\nreturn \"end\"", "\"x\"", r#"{"c":false}"#, None),
     ("an if on nothing", "if (req.json.c) {\n{S}\n}\nreturn \"end\"", "\"x\"", r#"{}"#, Some("missing")),
     ("after an early return", "if (req.json.c) return \"stop\"\n{S}\nreturn \"end\"", "\"x\"", r#"{"c":true}"#, None),
@@ -40,7 +42,9 @@ const ORIGINS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("a function that throws", "{S}\nreturn \"end\"", "checked(req.json.n)", r#"{"n":0}"#, None),
     ("a function that throws in a try", "try {\n{S}\n} catch {\nreturn \"bad\"\n}\nreturn \"end\"", "checked(req.json.n)", r#"{"n":0}"#, Some("failed")),
     ("a map, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.map((i) => i.n)", r#"{"items":[{"m":1}]}"#, Some("missing")),
-    ("a fold, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.reduce((a, i) => a + i.n, 0)", r#"{"items":[{"m":1}]}"#, Some("missing")),
+    // A fold that passes on an item's missing field (the last item's `n`). One that adds it
+    // (`a + i.n`) fails since stage 3 step 6, a sum that can't be made, as a throw does.
+    ("a fold, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.reduce((a, i) => i.n, 0)", r#"{"items":[{"m":1}]}"#, Some("missing")),
     // A function given a value too large for the record to keep and a state read for the first
     // time: the note names the read, not the large value's step (whose outputs the record lacks).
     ("a read beside a value too large to record", "{S}\nreturn \"end\"", "both(req.json.pad, state.none)", "{BIG}", Some("read")),
@@ -159,8 +163,10 @@ const SECRET_PLACES: &[(&str, &str)] = &[
     ("the right of &&", "if (req.json.c && {T}) {\nstate.w = 1\n}"),
     ("the left of ||", "if ({T} || req.json.c) {\nstate.w = 1\n}"),
     ("the right of ||", "if (req.json.c || {T}) {\nstate.w = 1\n}"),
-    ("a try", "try {\nconst got = {S}\nstate.w = got\n} catch {\nreturn \"bad\"\n}"),
-    ("a try beside a clean step", "try {\nconst got = {S}\nconst v = req.json.v\nstate.w = { got, v }\n} catch {\nreturn \"bad\"\n}"),
+    // A try's catch runs where a step in it failed (stage 3 step 4c), not where a value is only
+    // missing: the secret decides whether its read of a part fails, as JavaScript's would throw.
+    ("a try", "try {\nconst got = ({T} ? { s: \"s\" } : undefined).s\nstate.w = got\n} catch {\nreturn \"bad\"\n}"),
+    ("a try beside a clean step", "try {\nconst got = ({T} ? { s: \"s\" } : undefined).s\nconst v = req.json.v\nstate.w = { got, v }\n} catch {\nreturn \"bad\"\n}"),
     ("an input before a clean absent one", "state.w = { s: {S}, n: notes[\"none\"] }"),
     ("an input after a clean absent one", "state.w = { n: notes[\"none\"], s: {S} }"),
     ("an input before a clean one", "state.w = { s: {S}, v: req.json.v }"),

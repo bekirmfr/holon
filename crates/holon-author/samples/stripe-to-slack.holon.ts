@@ -45,6 +45,7 @@ async function toSlack(event) {
 // Verify, post to Slack, and answer with Slack's status (400 when the signature fails).
 route.post("/stripe", async (req) => {
   const event = fromStripe(req)
+  if (event === undefined) return status(400)
   const posted = await toSlack(event)
-  return posted ?? status(400)
+  return posted
 })

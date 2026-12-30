@@ -15,7 +15,7 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
     let inputs = if crate::takes_trigger(unit) && inputs.len() == unit.inputs.len() && !reviver(unit) { &inputs[..inputs.len() - 1] } else { inputs };
     match &unit.body {
         // A higher-order leaf placed with an output `did`: what its function's applications made
-        // at their Effect outputs, in order, up to and with the first that gives nothing (eval.rs's
+        // at their Effect outputs, in order, up to and with the first that fails (eval.rs's
         // `Did`). Each such leaf keeps its own, so a list inside a function keeps what its own
         // function makes.
         UnitBody::Primitive { name } if crate::PASSES_EXTRA.contains(&name.as_str()) => {
@@ -53,10 +53,10 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
 }
 
 /// A leaf's outputs for its value `answer`: one for each it declares, and for a leaf that can fail
-/// ([`crate::CAN_FAIL`]) its failure on its `failed` output where it failed, as eval.rs gives it.
-/// A pure one fails where it was given every input and gave nothing; a `json_parse` with a reviver
-/// where its text isn't JSON. A call, or a read of the host's, is answered by nobody here, so it
-/// never fails.
+/// ([`crate::CAN_FAIL`]) its failure on its `failed` output where it failed, as eval.rs gives it:
+/// a pure one's by its own rule ([`crate::Failing`]), on what it was handed and gave; a
+/// `json_parse` with a reviver by what its text parses to, whatever its function gives. A call, or
+/// a read of the host's, is answered by nobody here, so it never fails.
 fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Value>) -> Vec<Option<Value>> {
     let mut outs = vec![None; unit.outputs.len().max(1)];
     // A throw, reached, fails with what it was handed (eval.rs's `Body::Fail`).
@@ -66,21 +66,20 @@ fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Val
         }
         return outs;
     }
-    if let (Some(at), Some((error, message))) = (crate::catalog::failed_output(unit), crate::catalog::can_fail(name)) {
+    if let (Some(at), Some(rule)) = (crate::catalog::failed_output(unit), crate::failing(name)) {
         // A reviver's parse is handed its trigger too, last; reached, as here (held otherwise).
         let given = if reviver(unit) && inputs.len() == unit.inputs.len() && crate::takes_trigger(unit) { &inputs[..inputs.len() - 1] } else { inputs };
-        let nothing = crate::given_nothing(name).filter(|_| given.iter().any(Option::is_none));
-        let failed = match reviver(unit) {
-            true => given.iter().all(Option::is_some) && matches!(given.first(), Some(Some(Value::Text(t))) if crate::json::parse(t).is_none()),
-            // A read of the host's that finds nothing gave no value and didn't fail; one it couldn't
-            // do fails by what the host said, which nobody says here (S2 step 4).
-            false => answer.is_none() && given.iter().all(Option::is_some) && !crate::CALLS.contains(&name) && !crate::is_read(name),
+        let given: Vec<Option<&Value>> = given.iter().map(Option::as_ref).collect();
+        outs[at] = match reviver(unit) {
+            false => rule.failure(&unit.params, &given, answer.as_ref()),
+            true if given.iter().any(Option::is_none) => rule.failure(&unit.params, &given, None),
+            // Its text, parsed: a text that isn't JSON gives nothing, its failure; what isn't a
+            // text gives nothing and doesn't fail (eval.rs's `eval_json`).
+            true => match given.first() {
+                Some(Some(Value::Text(t))) => rule.failure(&unit.params, &given, crate::json::parse(t).as_ref()),
+                _ => None,
+            },
         };
-        if let Some(nothing) = nothing {
-            outs[at] = Some(crate::catalog::failure(error, nothing));
-        } else if failed {
-            outs[at] = Some(crate::catalog::failure(error, message));
-        }
     }
     outs[0] = answer;
     outs
@@ -103,15 +102,17 @@ fn primitive(name: &str, unit: &Unit, inputs: &[Option<Value>], resolver: &impl 
         _ if crate::ASKS_HOST.contains(&name) => None,
         _ if crate::SOURCED.contains(&name) => crate::sourced_value(unit, resolver.sourced(unit)),
         "coalesce" => inputs.iter().flatten().next().cloned(),
-        // In order, to the input that decides (`false` for `and`, `true` for `or`) or the last:
-        // what follows it may be absent. One before it absent or not a Boolean, absent.
+        // JavaScript's `&&` and `||`: in order, to the input that decides (one that counts as false
+        // for `and`, as true for `or`) or the last, passed on whatever its kind: what follows it
+        // may be absent. An absent one counts as false: it decides an `and`, absent.
         "and" | "or" => {
             let decides = name == "or";
             for (p, v) in inputs.iter().enumerate() {
+                let last = p + 1 == inputs.len();
                 match v {
-                    Some(Value::Boolean(b)) if *b == decides || p + 1 == inputs.len() => return Some(Value::Boolean(*b)),
-                    Some(Value::Boolean(_)) => {}
-                    _ => return None,
+                    None if !decides || last => return None,
+                    Some(x) if crate::lists::truthy(x) == decides || last => return Some(x.clone()),
+                    None | Some(_) => {}
                 }
             }
             None
@@ -170,8 +171,11 @@ fn composite(children: &[Hash], edges: &[Edge], n_outputs: usize, inputs: &[Opti
 #[derive(Default)]
 struct Made {
     items: Vec<Value>,
+    /// Whether an application failed: what those after it make isn't kept, as eval.rs applies
+    /// none after it.
     stopped: bool,
-    /// The first failure an application gave at its function's `failed` output.
+    /// The first failure an application gave at its function's `failed` output, naming its item
+    /// where the leaf applies its function to each item of a list (eval.rs's `Did::failed`).
     failure: Option<Value>,
 }
 
@@ -181,9 +185,10 @@ thread_local! {
     static MADE: std::cell::RefCell<Vec<Option<Made>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The function a `map`/`fold` applies, applied: its one output; or, where the leaf hands out
-/// what it makes, its first, its Effect outputs after it kept in order.
-fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver) -> Option<Value> {
+/// The function a `map`/`fold` applies, applied to the item at `place` in the list (none for a
+/// comparator, a reviver or a replacer, given no one item): its one output; or, where the leaf
+/// hands out what it makes, its first, its Effect outputs after it kept in order.
+fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver, place: Option<usize>) -> Option<Value> {
     let mut outs = eval_eager(unit, args, resolver);
     let ports: Vec<usize> = unit.outputs.iter().enumerate().skip(1).filter(|(_, p)| p.ty == crate::Type::Effect).map(|(i, _)| i).collect();
     // A function that can fail: its failure taken, the first kept, nothing made after it.
@@ -192,15 +197,22 @@ fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver) -> Optio
     let kept = MADE.with(|m| {
         let mut m = m.borrow_mut();
         let Some(Some(made)) = m.last_mut() else { return false };
-        if let Some(f) = failed {
-            made.failure.get_or_insert(f);
+        let failed_here = failed.is_some() && !made.stopped;
+        if let Some(f) = failed
+            && made.failure.is_none()
+        {
+            made.failure = Some(match place {
+                Some(place) => crate::failed_at_item(f, place),
+                None => f,
+            });
         }
         if ports.is_empty() {
+            made.stopped |= failed_here;
             return failed_at.is_some();
         }
         if !made.stopped {
             made.items.extend(ports.iter().filter_map(|&p| outs.get_mut(p).and_then(Option::take)));
-            made.stopped = outs.first().is_none_or(Option::is_none);
+            made.stopped = failed_here;
         }
         true
     });
@@ -224,7 +236,7 @@ fn map(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver) -> 
         return None;
     }
     let unit = function(params, resolver)?;
-    let out: Vec<Option<Value>> = xs.iter().map(|x| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver)).collect();
+    let out: Vec<Option<Value>> = xs.iter().enumerate().map(|(k, x)| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver, Some(k))).collect();
     // Each result a level down, as eval.rs's `map` puts it.
     let out = out.into_iter().map(|v| v.filter(|v| nests_within(v, MAX_VALUE_DEPTH - 1)));
     out.collect::<Option<Vec<Value>>>().map(Value::List)
@@ -239,15 +251,18 @@ fn fold(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver) ->
     }
     let unit = function(params, resolver)?;
     let mut acc = init.clone();
+    // A fold names no item: the list it walks isn't always the one written (eval.rs's
+    // `Asks::names`).
     for x in xs {
-        acc = apply(unit, &[&[Some(acc), Some(x.clone())][..], extra].concat(), resolver)?;
+        acc = apply(unit, &[&[Some(acc), Some(x.clone())][..], extra].concat(), resolver, None)?;
     }
     Some(acc)
 }
 
-/// The function's answer for one item, read as JavaScript's ToBoolean; none when it gives none.
-fn passes(unit: &Unit, x: &Value, extra: &[Option<Value>], resolver: &impl Resolver) -> Option<bool> {
-    apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver).map(|v| crate::lists::truthy(&v))
+/// The function's answer for the item at `place`, read as JavaScript's ToBoolean; none when it
+/// gives none.
+fn passes(unit: &Unit, place: usize, x: &Value, extra: &[Option<Value>], resolver: &impl Resolver) -> Option<bool> {
+    apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver, Some(place)).map(|v| crate::lists::truthy(&v))
 }
 
 /// `any`, `all`, `filter` and the `find` family, each stopping where it decides.
@@ -258,16 +273,18 @@ fn test(name: &str, inputs: &[Option<Value>], params: &[Param], resolver: &impl 
         return None;
     }
     let unit = function(params, resolver)?;
-    let pass = |x: &Value| passes(unit, x, extra, resolver);
+    let pass = |k: usize, x: &Value| passes(unit, k, x, extra, resolver);
     Some(match name {
         "filter" => {
-            let answers: Vec<bool> = xs.iter().map(pass).collect::<Option<_>>()?;
+            // Every item applied, as eval.rs's `filter` applies them past one that gives nothing.
+            let answers: Vec<Option<bool>> = xs.iter().enumerate().map(|(k, x)| pass(k, x)).collect();
+            let answers: Vec<bool> = answers.into_iter().collect::<Option<_>>()?;
             Value::List(xs.iter().zip(answers).filter(|(_, keep)| *keep).map(|(x, _)| x.clone()).collect())
         }
         "any" | "all" => {
             let decides = name == "any";
-            for x in xs {
-                if pass(x)? == decides {
+            for (k, x) in xs.iter().enumerate() {
+                if pass(k, x)? == decides {
                     return Some(Value::Boolean(decides));
                 }
             }
@@ -277,7 +294,7 @@ fn test(name: &str, inputs: &[Option<Value>], params: &[Param], resolver: &impl 
             let backward = matches!(name, "find_last" | "find_last_index");
             let positions: Vec<usize> = if backward { (0..xs.len()).rev().collect() } else { (0..xs.len()).collect() };
             for k in positions {
-                if pass(&xs[k])? {
+                if pass(k, &xs[k])? {
                     return Some(if matches!(name, "find" | "find_last") { xs[k].clone() } else { Value::Number(k as f64) });
                 }
             }
@@ -297,7 +314,7 @@ fn sort_by(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver)
         return None;
     }
     let unit = function(params, resolver)?;
-    let order = crate::lists::merge_sort(xs.len(), |a, b| match apply(unit, &[&[Some(xs[a].clone()), Some(xs[b].clone())][..], extra].concat(), resolver) {
+    let order = crate::lists::merge_sort(xs.len(), |a, b| match apply(unit, &[&[Some(xs[a].clone()), Some(xs[b].clone())][..], extra].concat(), resolver, None) {
         Some(Value::Number(n)) => Ok(n > 0.0),
         _ => Err(()),
     })
@@ -316,7 +333,9 @@ fn group_by(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver
         return None;
     }
     let unit = function(params, resolver)?;
-    let keys: Vec<Value> = xs.iter().map(|x| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver)).collect::<Option<_>>()?;
+    // Every item applied, as eval.rs's `group_by` applies them past one that gives nothing.
+    let keys: Vec<Option<Value>> = xs.iter().enumerate().map(|(k, x)| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver, Some(k))).collect();
+    let keys: Vec<Value> = keys.into_iter().collect::<Option<_>>()?;
     let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for (x, key) in xs.iter().zip(keys) {
         let Value::Text(key) = key else { return None };
@@ -339,7 +358,7 @@ fn json(name: &str, inputs: &[Option<Value>], leaf: &Unit, resolver: &impl Resol
         return None;
     }
     let param = |k: &str| params.iter().find(|p| p.name() == k).and_then(|p| p.value()).unwrap_or("");
-    let mut answer = |key: &str, value: &Value| Ok::<_, ()>(apply(unit, &[&[Some(Value::Text(key.to_string())), Some(value.clone())][..], extra].concat(), resolver));
+    let mut answer = |key: &str, value: &Value| Ok::<_, ()>(apply(unit, &[&[Some(Value::Text(key.to_string())), Some(value.clone())][..], extra].concat(), resolver, None));
     if name == "json_parse" {
         let Value::Text(text) = first else { return None };
         return crate::json::revive(crate::json::parse(text)?, &mut answer).ok()?.filter(|v| nests_within(v, MAX_VALUE_DEPTH));

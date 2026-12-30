@@ -26,7 +26,9 @@ route.post("/signup", (req) => {
     state.tried = (state.tried ?? 0) + 1
     const body = JSON.parse(req.body)
     step = "read"
-    if (body.email.indexOf("@") < 1) throw new Error("an email has an @")
+    if (typeof body.email !== "string" || body.email.indexOf("@") < 1) {
+      throw new Error("an email has an @")
+    }
     step = "checked"
     accounts[body.email] = { name: body.name }
     step = "kept"

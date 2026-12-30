@@ -125,8 +125,10 @@ route.post("/chat", async (req) => {
     }),
     stream: true,
   })
-  chats[as_text(now)] = { prompt, said: answer(sent.body) }
-  return respond(sent.body, { stream: true }) ?? status(400)
+  chats[as_text(now)] = { prompt, said: answer(sent?.body) }
+  // Without a prompt no call is made: nothing to forward, and the route answers 400. A streamed
+  // answer is a route's only one, so the 400 is its fallback, not a return of its own.
+  return respond(sent?.body, { stream: true }) ?? status(400)
 })
 
 // Asks the model and pipes its answer to the room as it arrives, then sends the whole exchange.
@@ -150,9 +152,11 @@ route.post("/room", (req) => {
       }),
     }),
   )
+  // Without a prompt no call is made, and the route answers 400.
+  if (sent === undefined) return status(400)
   const said = answer(sent.body)
   room.send({ prompt, said })
-  return { prompt, said } ?? status(400)
+  return { prompt, said }
 })
 
 // What goes out on the room, as server-sent events.

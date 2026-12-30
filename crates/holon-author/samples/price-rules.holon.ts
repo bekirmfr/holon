@@ -20,7 +20,7 @@ flow("price-rules", { deployment: { port: 8185 } })
 
 // A member's order costs 10% less; one without a total is refused.
 route.post("/price", (req) => {
-  const total = req.json.total ?? 0
+  const total = req.json?.total ?? 0
   if (!(total > 0)) {
     return status(422, "an order has a total")
   }

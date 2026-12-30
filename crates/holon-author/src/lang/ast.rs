@@ -373,10 +373,24 @@ pub enum ExprKind {
     TextOrList { subject: Box<Expr>, method: Name, args: Vec<Arg> },
     /// `receiver.method(args)`: `notes.list(…)`, `api.post(…)`, `stripe.verify(…)`.
     Method { receiver: Name, method: Name, args: Vec<Arg> },
-    /// `base.name`: an output or a field, decided by the lowering.
-    Field { base: Box<Expr>, name: Name },
+    /// `base.method(…)`, a value's method, and `base.length` (stage 3 step 8): `call` is what the
+    /// method is, a leaf (`uppercase`) or the leaves it is made of (`fold` of `head` and `tail`),
+    /// reading `base` where it reads [`ExprKind::Receiver`]. JavaScript reads `base.method` first,
+    /// which throws off a missing or null `base`: the lowering reads `base` through a `called_on`
+    /// step there, unless it is always there. `optional` where the text writes `base?.method(…)`:
+    /// the step gives nothing there, and what follows it in the chain isn't read. `built` where
+    /// `base` is a list written in place (`[a, b].m()`, `[...xs].m()`), which JavaScript makes
+    /// before it reads the method: there is nothing to check.
+    Called { base: Box<Expr>, method: Name, optional: bool, built: bool, call: Box<Expr> },
+    /// What a method is called on, in its [`ExprKind::Called`]'s `call`: read once, where
+    /// `base` is.
+    Receiver,
+    /// `base.name`: an output or a field, decided by the lowering. `optional` where the text
+    /// writes `base?.name`: the read's `missing` setting is `nothing` (stage 3, step 3).
+    Field { base: Box<Expr>, name: Name, optional: bool },
     /// `base[key]`: a collection read when `base` is a declared collection, else a lookup.
-    Index { base: Box<Expr>, key: Box<Expr> },
+    /// `optional` where the text writes `base?.[key]`, as for a field.
+    Index { base: Box<Expr>, key: Box<Expr>, optional: bool },
     /// `{ ...spread, key: value, … }`.
     Record { spread: Option<Box<Expr>>, fields: Vec<(Key, Expr)> },
     List(Vec<Expr>),
@@ -442,11 +456,25 @@ pub struct Arm {
 pub enum BinOp {
     /// `value when cond`: the value, present only when `cond` holds (an `if` without an `else`).
     When,
+    /// `a ?? b` as written (and `??=`): `b` where `a` is absent or null, as JavaScript's `??`
+    /// (the owner, 2026-12-18: a null counts as missing for `??`). Lowered through `drop_null`.
     Coalesce,
+    /// The reader's own default, written nowhere as `??`: a pattern's `= value`, a counter's
+    /// start, a test read as false where it has no value. `b` only where `a` is absent: a null is
+    /// a value there, as JavaScript's defaults keep it.
+    Fallback,
     Or,
     And,
+    /// `a === b` (and `==`) as written: `strict_equals`, false where one side is missing, nothing
+    /// where both are (stage 3, step 2; the owner, 2026-12-18: two missing values are "Never
+    /// equal").
     Eq,
+    /// `a !== b` (and `!=`): `!(a === b)`.
     Ne,
+    /// The reader's own equality, written nowhere as `===`: the test `&&` and `||` make of a value,
+    /// `x === true`. `equals`, nothing where either side is missing, so a left with no value makes
+    /// the whole nothing (§6.4).
+    Same,
     Lt,
     Le,
     Gt,
@@ -462,10 +490,10 @@ impl BinOp {
     pub fn text(self) -> &'static str {
         match self {
             BinOp::When => "when",
-            BinOp::Coalesce => "??",
+            BinOp::Coalesce | BinOp::Fallback => "??",
             BinOp::Or => "||",
             BinOp::And => "&&",
-            BinOp::Eq => "==",
+            BinOp::Eq | BinOp::Same => "==",
             BinOp::Ne => "!=",
             BinOp::Lt => "<",
             BinOp::Le => "<=",
@@ -482,10 +510,10 @@ impl BinOp {
     pub fn precedence(self) -> u8 {
         match self {
             BinOp::When => 1,
-            BinOp::Coalesce => 2,
+            BinOp::Coalesce | BinOp::Fallback => 2,
             BinOp::Or => 3,
             BinOp::And => 4,
-            BinOp::Eq | BinOp::Ne => 5,
+            BinOp::Eq | BinOp::Ne | BinOp::Same => 5,
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 6,
             BinOp::Add | BinOp::Sub => 7,
             BinOp::Mul | BinOp::Div => 8,

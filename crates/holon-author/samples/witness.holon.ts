@@ -22,6 +22,7 @@ flow("witness", { deployment: { port: 8130 } })
 
 // Keeps a batch of heads with when it arrived, and answers a receipt, only with the witness key.
 route.post("/heads", (req) => {
+  if (req.json === undefined) return status(400)
   const ok = secure_equals(req.headers.authorization, `Bearer ${witness_key}`)
   const batch = req.json.batch
   const t = now

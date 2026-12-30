@@ -735,7 +735,29 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
         let Some(ids) = on_line.get(&n) else { continue };
         // A route's chain past its steps that can fail is no line's value (`chain_steps`).
         let here: HashSet<&str> = ids.iter().copied().filter(|id| !chain.contains(id)).collect();
-        let mut roots: Vec<&str> = here.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && here.contains(w.target.as_str()))).collect();
+        // A step held to the chain (`when(has_value(link), tie)`, lower.rs `stmt_tied`) passes
+        // its tie on to a step of the line: the tie isn't the line's value, as it wasn't before
+        // the hold, so a step it is fed into the held value of counts as fed on.
+        let on_line_here: HashSet<&str> = ids.iter().copied().collect();
+        let feeds_line = |id: &str| -> bool {
+            let mut stack = vec![id];
+            let mut seen = HashSet::new();
+            while let Some(n) = stack.pop() {
+                if !seen.insert(n) {
+                    continue;
+                }
+                for w in doc.edges.iter().filter(|w| w.source == n && on_line_here.contains(w.target.as_str())) {
+                    if here.contains(w.target.as_str()) {
+                        return true;
+                    }
+                    if chain.contains(w.target.as_str()) && w.input() == "value" && by_id.get(w.target.as_str()).is_some_and(|t| t.data.name == "guard") {
+                        stack.push(w.target.as_str());
+                    }
+                }
+            }
+            false
+        };
+        let mut roots: Vec<&str> = here.iter().copied().filter(|id| !feeds_line(id)).collect();
         roots.sort_by_key(|id| doc.nodes.iter().position(|n| n.id == *id));
         let here = notes.entry(n).or_default();
         for id in &roots {
@@ -1393,7 +1415,10 @@ mod tests {
         let all = reference(None).unwrap();
         let listed = all.lines().filter(|l| samples::samples().iter().any(|s| l.starts_with(&format!("  {}: ", s.name)))).count();
         assert_eq!(listed, samples::samples().len());
-        assert!(all.len() < 64_000, "{} bytes", all.len());
+        // 70,000 since stage 3's `strict_equals` (owner 2026-12-18, "Raise the limit"): the
+        // leaves' lines grew past 64,000, where a cut of the samples' lines would have shortened
+        // what agents read.
+        assert!(all.len() < 70_000, "{} bytes", all.len());
         let full = reference(Some("samples")).unwrap();
         let tidewheel = samples::sample("tidewheel").unwrap();
         assert!(full.contains(tidewheel.description) && full.contains("try it: "));

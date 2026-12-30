@@ -56,7 +56,7 @@ match `"1"`). The first arm with a matching pattern is chosen.
 
 | Situation | Result |
 |---|---|
-| The subject is absent | absent (the `else` too) |
+| The subject is absent | the `else`: it matches no pattern, as JavaScript's switch takes its default (stage 3, step 2; absent before) |
 | Arm *k* chosen, its value present | that value |
 | Arm *k* chosen, its value absent | **absent**: not the `else`, not another arm |
 | Any other arm's value absent | no effect |

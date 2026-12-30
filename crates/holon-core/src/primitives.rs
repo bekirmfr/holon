@@ -56,7 +56,10 @@ ops! {
     "const" => Const,
     "default" => Default,
     "has_value" => HasValue,
+    "drop_null" => DropNull,
+    "called_on" => CalledOn,
     "equals" => Equals,
+    "strict_equals" => StrictEquals,
     "add" => Add,
     "multiply" => Multiply,
     "subtract" => Subtract,
@@ -69,6 +72,7 @@ ops! {
     "atan2" => Atan2,
     "power" => Power,
     "remainder" => Remainder,
+    "negate" => Negate,
     "bitwise" => Bitwise,
     "number_test" => NumberTest,
     "to_number" => ToNumber,
@@ -461,6 +465,8 @@ fn reads(op: Op, first: Option<&Value>) -> Reads {
         | Op::Guard
         | Op::Default
         | Op::HasValue
+        | Op::DropNull
+        | Op::CalledOn
         | Op::Field
         | Op::Lookup
         | Op::Has
@@ -549,7 +555,7 @@ fn walking(op: Op, port: usize, v: &Value) -> u64 {
 fn builds_on(op: Op, port: usize) -> bool {
     match op {
         Op::Append | Op::Extend | Op::Concat | Op::WithField | Op::WithoutField | Op::Insert | Op::Remove | Op::WithItem | Op::Merge => port == 0,
-        Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default | Op::At => port == 0,
+        Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default | Op::DropNull | Op::CalledOn | Op::At => port == 0,
         Op::Select => port == 1 || port == 2,
         Op::Pair | Op::List => true,
         _ => false,
@@ -745,6 +751,17 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
             _ => None,
         },
 
+        // Its one input, or nothing where that is null (`Value::is_null`): what `??` and `?.` read
+        // their left side through, so a null counts as missing there, as in JavaScript. Absent
+        // stays absent.
+        // What a method is called on: its value on, and nothing for a null, as `drop_null`; where
+        // it was missing or null its failure says so (catalog.rs `Failing::Reads`).
+        Op::DropNull | Op::CalledOn => match inputs {
+            [v] if v.is_null() => None,
+            [v] => Some((*v).clone()),
+            _ => None,
+        },
+
         // Structural equality over ANY two values, of any kind — including two of DIFFERENT
         // kinds, which are always false, never coerced toward each other first. This is not
         // new comparison logic: `Value` already derives Rust's own `PartialEq`, and this is
@@ -764,6 +781,16 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
             let [a, b] = inputs else { return None };
             Some(Value::Boolean(a == b))
         }
+        // `===` as JavaScript asks it where one side is missing: `equals` on two values, `false`
+        // where only one arrived (JavaScript's `undefined === x`); nothing where neither did, so
+        // two missing values never count as the same (the owner, 2026-12-18: "Never equal"; an
+        // unset secret and a header left out are not a match). It runs with an input absent
+        // (absence.rs `runs_without_an_input`), as `has_value` does.
+        Op::StrictEquals => match inputs {
+            [a, b] => Some(Value::Boolean(a == b)),
+            [_] => Some(Value::Boolean(false)),
+            _ => None,
+        },
 
         // ── arithmetic ── A sum starts from `-0`, the one number adding which changes nothing
         // (`-0 + -0` is `-0`; from `+0` it was `+0`). A result past the largest number is no
@@ -814,6 +841,11 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
         Op::Atan2 => bin_numbers(inputs).and_then(|(y, x)| crate::numbers::number(libm::atan2(y, x))),
         Op::Power => bin_numbers(inputs).and_then(|(a, b)| crate::numbers::number(libm::pow(a, b))),
         Op::Remainder => bin_numbers(inputs).and_then(|(a, b)| if b == 0.0 { None } else { crate::numbers::number(libm::fmod(a, b)) }),
+        // JavaScript's `-x`: exact, `-0` for `0`.
+        Op::Negate => match inputs {
+            [Value::Number(x)] => Some(Value::Number(-*x)),
+            _ => None,
+        },
         Op::Bitwise => {
             let (a, b) = bin_numbers(inputs)?;
             crate::numbers::bitwise(param(params, "op")?, a, b)
@@ -835,8 +867,10 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
         },
 
         // ── logic ──
-        Op::And => fold_bools(inputs, true, |a, b| a && b),
-        Op::Or => fold_bools(inputs, false, |a, b| a || b),
+        // JavaScript's `&&` and `||`: the first input that decides (one that counts as false for
+        // `&&`, as true for `||`), or the last, of any kind (stage 3).
+        Op::And => inputs.iter().find(|v| !lists::truthy(v)).or(inputs.last()).map(|v| (*v).clone()),
+        Op::Or => inputs.iter().find(|v| lists::truthy(v)).or(inputs.last()).map(|v| (*v).clone()),
         Op::Not => {
             let [v] = inputs else { return None };
             as_bool(v).map(|x| Value::Boolean(!x))
@@ -1801,7 +1835,7 @@ pub(crate) fn keeps(op: Op, port: usize) -> bool {
         Op::Append | Op::Extend | Op::Cons | Op::WithField | Op::Pair => port < 2,
         Op::Insert => port < 3,
         Op::Select => port == 1 || port == 2,
-        Op::Tail | Op::WithoutField | Op::Remove | Op::Concat | Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default => port == 0,
+        Op::Tail | Op::WithoutField | Op::Remove | Op::Concat | Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default | Op::DropNull | Op::CalledOn => port == 0,
         Op::List | Op::Merge => true,
         Op::Values | Op::FromEntries => port == 0,
         Op::At | Op::Reverse | Op::Sort | Op::Unique | Op::Flat | Op::Fill | Op::CopyWithin | Op::Slice => port == 0,
@@ -1986,6 +2020,7 @@ pub(crate) fn compute_given<'v>(op: Op, name: &str, mut inputs: Given<'v>, param
         }
         Op::Some if n == 1 => Ok(Value::Sum { arm: 0, payload: Box::new(own(inputs.pop().unwrap())) }),
         Op::Default if n == 1 => Ok(own(inputs.pop().unwrap())),
+        Op::DropNull | Op::CalledOn if n == 1 && !inputs[0].is_null() => Ok(own(inputs.pop().unwrap())),
         // The list leaves build on a given list: reversed, sorted or filled where it is, an item
         // moved out of it.
         Op::At if n == 2 && matches!((&*inputs[0], &*inputs[1]), (Value::List(xs), Value::Number(i)) if lists::position(*i, xs.len()).is_some()) => {
@@ -2623,13 +2658,6 @@ fn fold_numbers(inputs: &[&Value], init: f64, f: fn(f64, f64) -> f64) -> Option<
         acc = f(acc, as_number(v)?);
     }
     Some(acc)
-}
-fn fold_bools(inputs: &[&Value], init: bool, f: fn(bool, bool) -> bool) -> Option<Value> {
-    let mut acc = init;
-    for v in inputs {
-        acc = f(acc, as_bool(v)?);
-    }
-    Some(Value::Boolean(acc))
 }
 fn bin_numbers(inputs: &[&Value]) -> Option<(f64, f64)> {
     let [a, b] = inputs else { return None };

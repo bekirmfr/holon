@@ -135,15 +135,17 @@ const MAKES: &[&str] = &["sha256", "hmac_sha256"];
 /// like, says how it compares with them. So are the record leaves that move values between records and lists
 /// (`values`, `from_entries`, `merge`); `has` and `same_value` answer a Boolean, which is derived.
 /// `add` joins texts as `concat` does (a number it adds is no secret's text); the other text
-/// leaves (`trim`, `replace`, `pad`, …) make a text from part of theirs, which is derived. An
-/// input of one of these that only chooses ([`selects`]) isn't passed on: what it chose is
-/// derived.
+/// leaves (`trim`, `replace`, `pad`, …) make a text from part of theirs, which is derived. The
+/// leaves the reader places on its own between a value and what reads it give that value on as
+/// it is, or nothing: `drop_null` under `??` (nothing for a null) and `called_on` before a method
+/// (failing on nothing), as `guard` and `default` do. An input of one of these that only chooses
+/// ([`selects`]) isn't passed on: what it chose is derived.
 const PASSES_LITERALLY: &[&str] = &[
     "const", "select", "cons", "head", "tail", "concat", "add", "list", "get", "append", "extend", "join", "pair", "some",
     "entries", "reverse", "to_spliced", "with_item", "fill", "copy_within", "flat",
     "values", "from_entries", "merge",
     "record", "field", "with_field", "without_field", "lookup", "insert", "remove", "as_text", "guard",
-    "default", "coalesce", "json_stringify", "store_write", "collection_put", "file_write", "file_create",
+    "default", "coalesce", "drop_null", "called_on", "json_stringify", "store_write", "collection_put", "file_write", "file_create",
     "channel_send", "mail_send", "queue_send", "egress",
 ];
 
@@ -215,7 +217,7 @@ pub enum OnAMark {
 const MOVES: &[&str] = &[
     "select", "cons", "head", "tail", "concat", "add", "list", "get", "append", "extend", "join", "pair", "some",
     "reverse", "to_spliced", "with_item", "fill", "copy_within", "flat",
-    "field", "with_field", "without_field", "as_text", "guard", "default", "coalesce",
+    "field", "with_field", "without_field", "as_text", "guard", "default", "coalesce", "drop_null", "called_on",
 ];
 
 /// The leaves that say whether a value is another, as a whole. `same_value` does too, but what it
@@ -256,9 +258,11 @@ pub fn is_answered(leaf: &str) -> bool {
 const MAX_DEPTH: usize = 128;
 
 /// The nodes the walks over one flow may visit between them ([`Visits`]): far more than a flow
-/// written to be read has paths (the samples' most, every walk of a question together, is 2,065:
-/// dexpaprika's), and a few tens of milliseconds of walking.
-pub const MAX_VISITS: usize = 1 << 16;
+/// written to be read has paths (the samples' most, every walk of a question together, is 6,788:
+/// dexpaprika's, whose one function that calls its host is walked at each of its calls; stage 3
+/// step 4, where a read of a part can fail, took it past a tenth of the budget then, and doubled
+/// the budget), and a few tens of milliseconds of walking.
+pub const MAX_VISITS: usize = 1 << 17;
 
 /// What the walks over one flow have visited, of the [`MAX_VISITS`] they may: one for all the
 /// walks a question about the flow takes (each secret's, and what is answered to it), so a flow
@@ -953,9 +957,17 @@ impl<R: Resolver> Walk<'_, R> {
         };
         // Following what is made, a Boolean ends it: whether a signature matches is what a
         // signature is for, however the flow compares it (`secure_equals`, `===`, a check of
-        // each of several, as Stripe's), and a route that answers only that hands out none.
+        // each of several, as Stripe's), and a route that answers only that hands out none. So
+        // does the failure of a step whose answer is that Boolean (`a === b`, `a < b`, stage 3
+        // step 5): it is the secret's where its value is
+        // ([`tests::a_failure_is_the_secrets_where_its_value_is`]), and it says only that the
+        // two couldn't be compared, by their kinds.
         let outputs = match follows {
-            Some(Follow::Made) => outputs.into_iter().zip(&unit.outputs).map(|(t, port)| if port.ty == Type::Boolean { Taint::Clean } else { t }).collect(),
+            Some(Follow::Made) => {
+                let failed = crate::failed_output(unit);
+                let answers_whether = unit.outputs.iter().enumerate().filter(|(o, _)| Some(*o) != failed).all(|(_, p)| p.ty == Type::Boolean);
+                outputs.into_iter().zip(&unit.outputs).enumerate().map(|(o, (t, port))| if port.ty == Type::Boolean || (Some(o) == failed && answers_whether) { Taint::Clean } else { t }).collect()
+            }
             _ => outputs,
         };
         // Following a reply that sent the secret back, a node the run saw give nothing a part of
@@ -1025,7 +1037,8 @@ impl<R: Resolver> Walk<'_, R> {
         }
         match &target.body {
             UnitBody::Primitive { name } if matches!(name.as_str(), "guard" | "select") => port.name == "cond",
-            // A true or false made of their inputs, nothing more: they steer as what fed them.
+            // A true or false made of their inputs (`not`), or one of their inputs as it is (`and`
+            // and `or`, JavaScript's, stage 3): they steer as what they feed does.
             UnitBody::Primitive { name } if matches!(name.as_str(), "not" | "and" | "or") => {
                 let outs = table.get(to).map(Vec::as_slice).unwrap_or_default();
                 !outs.is_empty() && outs.iter().all(|s| *s)
@@ -1106,15 +1119,19 @@ impl<R: Resolver> Walk<'_, R> {
                 }
             }
             // A response's status is a number the far side chose among a few, not what it
-            // answered with: `sent.status`, read straight off a request, carries no token.
+            // answered with: `sent.status`, read straight off a request, carries no token. Its
+            // trigger (a read of a part is reached where its line is, stage 3 step 4) only
+            // steers, as any step's.
+            let read_off = |e: &&crate::Edge| child.inputs.get(e.to_port as usize).is_some_and(|p| p.name != crate::TRIGGER);
             let status_of_a_response = follows_answers
                 && matches!(&child.body, UnitBody::Primitive { name } if name == "field")
                 && ident(&child.params, "name").as_deref() == Some("status")
-                && edges.iter().filter(|e| e.to_child as usize == ci).all(|e| {
+                && edges.iter().filter(|e| e.to_child as usize == ci).filter(read_off).all(|e| {
                     children.get(e.from_child as usize).and_then(|h| self.resolver.resolve(h)).is_some_and(|from| matches!(&from.body, UnitBody::Primitive { name } if HTTP_ANSWERED.contains(&name.as_str())))
                 });
             if status_of_a_response {
-                outs[ci] = Some(vec![Taint::Clean; child.outputs.len()]);
+                let steered = child.inputs.iter().zip(&child_inputs).any(|(p, t)| p.name == crate::TRIGGER && *t > Taint::Clean);
+                outs[ci] = Some(vec![if steered { Taint::Steered } else { Taint::Clean }; child.outputs.len()]);
                 continue;
             }
             if let UnitBody::Primitive { name } = &child.body
@@ -1829,6 +1846,58 @@ mod tests {
         assert!(fed.derives(&[5]), "a group_by's function isn't followed");
     }
 
+    /// **Guards:** a list method's failure, which names the item it failed at, is computed from a
+    /// secret wherever its list or a value its function is handed carries one, is never clean
+    /// where a secret decides that the method runs (its reach), and is clean where no secret
+    /// reaches it.
+    /// **Why:** stage 3 step 7: the failure says which item failed. Where the list is a secret's,
+    /// that place is a fact of the secret's, as `index_of`'s answer is, so it is kept out of logs
+    /// and records as anything computed from the secret is.
+    /// **If it fails:** which input carried the secret, and the failure's taint.
+    #[test]
+    fn a_list_methods_failure_is_the_secrets_where_its_list_is() {
+        let mut r = MapResolver::new();
+        let truthy = leaf(&mut r, "is_truthy", vec![]);
+        let secret = leaf(&mut r, "secret", vec![Param::frozen("name", "k")]);
+        let list = leaf(&mut r, "list", vec![]);
+        let test = leaf(&mut r, "is_truthy", vec![]);
+        // A filter placed as the text places one whose function can fail: its extra value and its
+        // reach after the list, its failure after its answer.
+        let filter = r
+            .insert(Unit {
+                params: vec![Param::frozen("fn", crate::hash::to_hex(&truthy))],
+                inputs: ["list", "in2", crate::TRIGGER].map(|n| Port { name: n.into(), ty: Type::Any }).to_vec(),
+                outputs: vec![Port { name: "out".into(), ty: Type::list_any() }, Port { name: crate::FAILED.into(), ty: Type::Record }],
+                ..interface_of("filter").unwrap()
+            })
+            .unwrap();
+        let e = |fc, fp, tc, tp| Edge { from_child: fc, from_port: fp, to_child: tc, to_port: tp };
+        // The filter (child 3) handed the secret at `port` (none past its three), the boundary's
+        // inputs at the others.
+        let at = |port: u32| {
+            let mut edges = vec![e(0, 0, 1, 0), e(0, 0, 2, 0), e(3, 1, BOUNDARY, 0)];
+            for p in 0..3 {
+                edges.push(match (p == port, p) {
+                    (true, 0) => e(1, 0, 3, 0),
+                    (true, 2) => e(2, 0, 3, 2),
+                    (true, _) => e(0, 0, 3, p),
+                    (false, _) => e(BOUNDARY, p, 3, p),
+                });
+            }
+            let root = Unit {
+                body: UnitBody::Composite { children: vec![secret, list, test, filter], edges },
+                params: vec![],
+                inputs: ["xs", "x", "go"].map(|n| Port { name: n.into(), ty: Type::Any }).to_vec(),
+                outputs: vec![Port { name: "failed".into(), ty: Type::Any }],
+            };
+            SecretFed::of(&root, &r).output(&[3], 1)
+        };
+        assert!(at(0).is_derived(), "a list holding the secret: {:?}", at(0));
+        assert!(at(1).is_derived(), "the secret handed to its function: {:?}", at(1));
+        assert!(at(2) > Taint::Clean, "a test of the secret deciding that it runs: {:?}", at(2));
+        assert_eq!(at(3), Taint::Clean, "no secret wired to it");
+    }
+
     /// A list holding a secret, reversed, still holds it as it is; whether it holds an item is
     /// derived from it, as a position in it is; and a `filter` over it applies a function, which
     /// isn't followed.
@@ -2191,7 +2260,8 @@ mod tests {
         assert!(crate::DECIDED_BY_CONTENT.is_empty(), "a listed kind makes a call's failure the secret's where it is fed one: change the call rows below");
         let all = |unit: &Unit, fed: &SecretFed, at: &[u32]| (0..unit.outputs.len()).map(|o| fed.output(at, o)).collect::<Vec<_>>();
         for &(name, _, _) in crate::CAN_FAIL {
-            let unit = interface_of(name).unwrap();
+            // As placed where it can fail (a `===`'s failure is placed with it, `REACHED_AS_PLACED`).
+            let unit = crate::interface_failing(name).unwrap();
             let failed = crate::failed_output(&unit).unwrap_or_else(|| panic!("{name} can fail, and has no failed output"));
             assert_eq!(failed, 1, "{name}: its failure comes right after its value");
             let call = crate::CALLS.contains(&name);
@@ -2440,9 +2510,10 @@ mod tests {
                     assert!(selects(name, port), "{name}.{}", port.name);
                     continue;
                 }
-                // Every combination of the other inputs, the marked one at `i`.
+                // Every combination of the other inputs, the marked one at `i`; never its
+                // trigger, which eval takes off before the leaf computes (a read's reach).
                 let mut sets: Vec<Vec<Value>> = vec![vec![]];
-                for (j, p) in unit.inputs.iter().enumerate() {
+                for (j, p) in unit.inputs.iter().enumerate().filter(|(_, p)| p.name != crate::TRIGGER) {
                     let choices = if j == i { marked(&p.ty) } else { given(&p.ty) };
                     sets = sets.into_iter().flat_map(|s| choices.iter().map(move |c| [s.clone(), vec![c.clone()]].concat())).collect();
                 }
@@ -2463,9 +2534,56 @@ mod tests {
         // `coalesce` gives `b` when `a` is absent, which `compute` is never handed (eval decides
         // what is absent): it passes `b` on as it is.
         assert_eq!(wrong, vec!["coalesce.b: never in what it gives, but taken as passed on"]);
-        // The sinks: eval builds their effect from what they are given, every input in it but
-        // the trigger, which only starts it (`selects` says so by the port's name).
-        assert_eq!(not_computed, BTreeSet::from(["collection_put", "file_create", "file_write", "mail_send", "queue_send"]));
+        // The sinks whose effect eval builds from what they are given, every input in it but the
+        // trigger, which only starts it (`selects` says so by the port's name), and which compute
+        // nothing themselves.
+        assert_eq!(not_computed, BTreeSet::from(["mail_send", "queue_send"]));
+    }
+
+    /// Guards: every leaf of the catalog that gives back its one input as it is, whatever that
+    /// input is (a text, a number, a record, a list), passes it on literally ([`PASSES_LITERALLY`])
+    /// and moves it on a mark ([`on_a_mark`]): a secret it is handed is in what it gives, where
+    /// redaction finds it, and a check running the run again on marks computes it, as it does a
+    /// field read. A leaf on neither list is taken as computing from a secret: the log withholds
+    /// what it gives, and a check takes it from the record, where a changed line can't be told
+    /// from one kept as the run had it.
+    /// Why: stage 3 added two such leaves the reader places on its own, `drop_null` under `??`
+    /// (step 1) and `called_on` before a method (step 8), and put neither on the lists. The records
+    /// sweep found the second: a run that read `got.body.slice(8, 20)` out of a reply sending its
+    /// secret back took the `called_on` step from its record, so its output or its path changed
+    /// passed as "less was checked" (20 changes, 2026-12-25). Nothing named the first.
+    /// If it fails: the leaf named gives its input back as it is and is on neither list, or on one
+    /// alone: put it on both, or make it compute something of its own.
+    #[test]
+    fn a_leaf_that_gives_back_its_input_as_it_is_passes_it_on_and_moves_it_on_a_mark() {
+        use crate::Value;
+        let t = |s: &str| Value::Text(s.into());
+        // A text no text leaf gives back unchanged (spaces, both cases, a sign, an escape
+        // `uri_decode` reads, an accent written in two code points that `normalize` joins), and a
+        // value of every other kind: a number of each sign, a Boolean, a record and a list
+        // holding the text.
+        let marked = t(" MaRk-%41-e\u{301} ");
+        let others = [
+            Value::Number(-4242.25),
+            Value::Number(4242.25),
+            Value::Boolean(true),
+            Value::Record([("a".to_string(), marked.clone())].into_iter().collect()),
+            Value::List(vec![marked.clone(), Value::Number(1.0)]),
+        ];
+        let mut wrong = Vec::new();
+        for &name in crate::catalog::GENESIS {
+            let Some(unit) = interface_of(name) else { continue };
+            let inputs: Vec<&Port> = unit.inputs.iter().filter(|p| p.name != crate::TRIGGER).collect();
+            if inputs.len() != 1 {
+                continue;
+            }
+            let given = |v: &Value| crate::primitives::compute(name, &[v], &unit.params);
+            let gives_back = given(&marked).as_ref() == Some(&marked) && others.iter().all(|v| given(v).is_none_or(|out| out == *v));
+            if gives_back && (!PASSES_LITERALLY.contains(&name) || on_a_mark(name) != Some(OnAMark::Moves)) {
+                wrong.push(name);
+            }
+        }
+        assert!(wrong.is_empty(), "give their input back as it is, but aren't taken as passing it on and moving it: {wrong:?}");
     }
     /// As [`fed_on`], for what is clean and followed all the same: whether each output of `unit`,
     /// its input `port` fed the secret, is where a hash or a signature of it is made
@@ -2602,12 +2720,15 @@ mod tests {
         }
         // A comparison ends it: a route that says only whether a signature matches hands out
         // none, however it compares (in constant time, with `===`, by any leaf that answers a
-        // Boolean). Named, since it is a choice: a flow that compared a signature a part at a
+        // Boolean), its failure too where it can fail (`a === b`, `a < b`: placed so, stage 3
+        // step 5). Named, since it is a choice: a flow that compared a signature a part at a
         // time with what its caller sent would give it away slowly, and nothing here says so.
         let mut compared = 0;
         for &name in crate::GENESIS {
-            let Some(unit) = interface_of(name) else { continue };
-            if unit.outputs.len() != 1 || unit.outputs[0].ty != Type::Boolean || !child_refs(&unit).is_empty() {
+            let Some(unit) = crate::interface_failing(name) else { continue };
+            let failed = crate::failed_output(&unit);
+            let answers: Vec<&Port> = unit.outputs.iter().enumerate().filter(|(o, _)| Some(*o) != failed).map(|(_, p)| p).collect();
+            if answers.len() != 1 || answers[0].ty != Type::Boolean || !child_refs(&unit).is_empty() {
                 continue;
             }
             compared += 1;

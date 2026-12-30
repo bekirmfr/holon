@@ -225,12 +225,61 @@ enum Guard {
     Branch(Expr),
     /// That a `return` before it, in the same list of statements, didn't answer.
     Live(Expr),
-    /// In a `try` block, that a value made before it arrived: what follows a failure isn't run.
-    /// The block's own test (`ok`) tests that value already, so it isn't among the conditions a
-    /// value made after it is tested under (`cond_since`).
+    /// In a `try` block, that no step of a line before it failed (`!has_value(failure)`, stage 3
+    /// step 4c): what follows a failure isn't run.
     Arrived(Expr),
     /// `x`, in `if (x !== undefined) { … }`: what the writes and calls in it wait for.
     After(Expr),
+}
+
+/// What a handler's run received that is always there, as the text reads it: a read of a part
+/// of it can't fail. The text's side of what the lowering knows on the graph (lower.rs
+/// `always_there`, `templates::always_there`), so both count the same reads as able to fail.
+#[derive(Clone, Default)]
+struct There {
+    /// The handler's parameter, by the name the tree reads it, where it is always there: a route's
+    /// or a websocket block's request, a file, a mail, a feed's event, a queue's message.
+    received: Option<String>,
+    /// Whether it is a request: its params, query, headers and request are always there too.
+    request: bool,
+    /// Whether it is a route's request: its raw body is always there too, a text (empty or not).
+    route: bool,
+    /// The flows whose actions the text imports, by the name the tree reads them (lower.rs
+    /// `call_noun`): `worker.touch`, a start's target, names the action, and is no read.
+    flows: BTreeSet<String>,
+}
+
+impl There {
+    /// Whether a read of a part of `base` can't fail: `base` is always there.
+    fn holds(&self, base: &Expr) -> bool {
+        let received = |b: &Expr| matches!(&b.kind, ExprKind::Name(n) if self.received.as_deref() == Some(n.as_str()));
+        match &base.kind {
+            ExprKind::Record { .. } | ExprKind::List(_) => true,
+            // A value written in place (a `const` step): `"a,b".split(",")` (stage 3 step 8).
+            ExprKind::Number { .. } | ExprKind::Duration { .. } | ExprKind::Text(_) | ExprKind::Bool(_) => true,
+            // A text the text builds: `` `${a}`.padStart(8, "0") ``, `String(n).padStart(…)`.
+            ExprKind::Interpolated(_) => true,
+            ExprKind::Leaf { leaf, .. } => crate::templates::always_there(&crate::canvas::PlacedBody::Primitive, super::lower::alias(&leaf.text), "out"),
+            ExprKind::Called { call, .. } => self.holds(call),
+            ExprKind::Paren(inner) => self.holds(inner),
+            ExprKind::Name(n) => received(base) || self.flows.contains(n),
+            ExprKind::Field { base, name, .. } => {
+                received(base) && ((self.request && matches!(name.text.as_str(), "request" | "params" | "query" | "headers")) || (self.route && name.text == "body"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `x` is a read of a part that may fail: written with `.` or `[]`, off a value that
+    /// may be missing or null (stage 3 step 4), or a method's read of what it is called on
+    /// (`x.m()`, step 8). `a?.b` and `a?.m()` never fail.
+    fn may_fail(&self, x: &Expr) -> bool {
+        match &x.kind {
+            ExprKind::Field { base, optional, .. } | ExprKind::Index { base, optional, .. } => !optional && !self.holds(base),
+            ExprKind::Called { base, optional, built, .. } => !optional && !built && !self.holds(base),
+            _ => false,
+        }
+    }
 }
 
 /// What a handler's or a function's body has read so far, beside its scopes.
@@ -253,6 +302,16 @@ struct Frame {
     tied: BTreeSet<String>,
     /// The bindings made for a condition or a subject, written back where read if read once.
     hidden: Vec<String>,
+    /// Those of `hidden` made for an `if`'s test (`if_statement`).
+    tests: HashSet<String>,
+    /// Those of `hidden` made for a `switch`'s subject (`switch`).
+    subjects: HashSet<String>,
+    /// Those of `hidden` whose failure a `try` block tests ([`Reader::go_on_if_arrived`],
+    /// `!has_value(failure)`): the failure is the steps' its value made, read where the test is
+    /// bound, below the binding, so it stays bound where it is made. Written back where it is
+    /// read (an `if`'s test, an operand bound first, [`Reader::operands_first`]), its steps were
+    /// made below the test, which read none of them, and the lines held to it went on.
+    failure_tested: HashSet<String>,
     /// Each call bound under a condition, by its binding's name, and what it is tied to if
     /// nothing reads it.
     guarded_calls: Vec<(String, Expr)>,
@@ -296,6 +355,8 @@ struct Frame {
     /// What the handler's run received, by the name the tree reads it: an action's input, which
     /// each wait's hold takes ([`Reader::waited_on`]).
     received: String,
+    /// What the handler received that is always there ([`There`]).
+    there: There,
     /// An action's body before its first wait: the returns read so far ([`Early`]).
     early: Early,
     /// What a run of this body began with: a handler's run ([`Atom::Entry`], when `None`), or a
@@ -378,18 +439,23 @@ struct Arrival {
     writes: Vec<(String, Expr, Span)>,
 }
 
-/// A `try` block being read: what it makes, whose arriving is the block succeeding (§8).
+/// A `try` block being read: what it makes, each line of which the lines below it wait for (§8).
 struct Trying {
-    /// Where its conditions begin among the frame's guards.
-    guards: usize,
-    /// Each binding made in it, with the conditions in it it is made under.
-    made: Vec<(String, Option<Expr>)>,
-    /// Each return in it, by its place among the frame's exits, with the same.
-    exits: Vec<(usize, Option<Expr>)>,
-    /// Each binding made in it whose only steps that can fail are reads (S2 step 4), with the
-    /// test that its reads didn't fail, `!has_value(failure)`: what the block tests for it, in
-    /// place of its arriving ([`Reader::go_on_if_arrived`]).
-    reads: Vec<(String, Expr)>,
+    /// Each binding made in it.
+    made: Vec<String>,
+    /// The bindings the lines below wait for ([`Reader::go_on_if_arrived`]), each with its
+    /// guard's place and test: an operand bound first holds its own line
+    /// ([`Reader::operands_first`]), and is not held again while that guard holds. Where a
+    /// branch's guards end, it is held again past the branch, as any binding in it is.
+    held: BTreeMap<String, (usize, Expr)>,
+    /// The failure of the lines held so far, the first that failed (`coalesce` of the one before
+    /// and the latest line's), with the place of the guard on it: the lines below are held to
+    /// that one value having none, each line's guard taking the place of the one above it while
+    /// nothing else was held since. Why: one guard a line, each joined to the others, wrote a
+    /// try of n lines that can fail as n conditions joined at each, n² steps in all and the nth
+    /// line's `&&` past the reader's bound at about 40 lines; the running value is a step a line,
+    /// and a test of one (stage 3 step 4c).
+    so_far: Option<(usize, Expr)>,
 }
 
 /// A `return`, under the branches it is in.
@@ -451,9 +517,19 @@ impl Ret {
         match (self, next) {
             (Ret::Always, _) | (_, Ret::Always) => Ret::Always,
             (Ret::Never, r) | (r, Ret::Never) => r,
-            (Ret::When(a), Ret::When(b)) => Ret::When(binary(BinOp::Or, a, b)),
+            (Ret::When(a), Ret::When(b)) => Ret::When(either(a, b)),
         }
     }
+}
+
+/// `a`, or else `b`, as two tests of whether a return was taken join: none where `a` has none,
+/// as the run stops there and nothing after it runs (§6.4). `!(!a && !b)`, as `&&` and `!` keep a
+/// test with no value as none, where `||` counts it as false, as JavaScript's does (stage 3), and
+/// would run on past a return whose test had none.
+fn either(a: Expr, b: Expr) -> Expr {
+    let neither = binary(BinOp::And, no_case(&a), no_case(&b));
+    let span = neither.span;
+    Expr { kind: ExprKind::Not(Box::new(Expr { kind: ExprKind::Paren(Box::new(neither)), span })), span }
 }
 
 /// What picks among branches: an `if`'s condition, or a switch's subject and each case's
@@ -1709,6 +1785,12 @@ impl<'s, 't> Reader<'s, 't> {
         self.frame.body = self.span(f.span());
         self.frame.used.insert(received.to_string());
         self.frame.received = received.to_string();
+        self.frame.there = There {
+            received: matches!(block, Block::Route | Block::Open | Block::Message | Block::Close | Block::File | Block::Mail | Block::Feed | Block::Queue).then(|| received.to_string()),
+            request: matches!(block, Block::Route | Block::Open | Block::Message | Block::Close),
+            route: block == Block::Route,
+            flows: self.call_nouns().into_iter().collect(),
+        };
         self.frame.route = block == Block::Route;
         self.frame.socket = matches!(block, Block::Open | Block::Message | Block::Close);
         self.scopes.push(HashMap::new());
@@ -1738,7 +1820,7 @@ impl<'s, 't> Reader<'s, 't> {
                     let req = Expr { kind: ExprKind::Name(received.to_string()), span: self.span(o.span) };
                     for prop in &o.properties {
                         let key = self.property_key(&prop.key, prop.computed)?;
-                        let part = Expr { kind: ExprKind::Field { base: Box::new(req.clone()), name: self.name(&key, prop.key.span()) }, span: self.span(prop.span) };
+                        let part = Expr { kind: ExprKind::Field { base: Box::new(req.clone()), name: self.name(&key, prop.key.span()), optional: false }, span: self.span(prop.span) };
                         match &prop.value {
                             js::BindingPattern::BindingIdentifier(id) if REQUEST_PARTS.contains(&key.as_str()) => self.bind_local(id.name.as_str(), Local::Alias(part)),
                             pattern => self.destructure(pattern, part, Decl::Const, stmts)?,
@@ -1846,13 +1928,14 @@ impl<'s, 't> Reader<'s, 't> {
                 s.after = Some(trigger);
             }
         }
+        self.place_in_arms(stmts);
         for h in std::mem::take(&mut self.frame.hidden) {
             // A value a `try` tests stays bound where it is made: written back into its test, a
             // call in it would move into the test's `&&`, a branch, and be made only where the
             // tests before it held. (`same_value(h, h)`, the test before `has_value`, read it
             // twice, so it never was written back.)
             let used = uses(stmts, &h);
-            if used > 1 || tested(stmts, &h) {
+            if used > 1 || tested(stmts, &h) || self.frame.failure_tested.contains(&h) {
                 continue;
             }
             let Some(i) = stmts.iter().position(|s| matches!(&s.kind, StmtKind::Bind { name, .. } if name.text == h)) else { continue };
@@ -1860,10 +1943,59 @@ impl<'s, 't> Reader<'s, 't> {
             // whose return answers nobody) is still evaluated where its line is reached, as
             // JavaScript evaluates it: where it reads or can fail, it stays bound, so the read is
             // asked and its failure is the handler's (S2 4). Dropped, the read was never asked.
-            if used == 0 && matches!(&stmts[i].kind, StmtKind::Bind { value, .. } if self.holds_read(value) || can_fail(value)) {
+            // So with a call of a function that does something, or a request, alone on its line
+            // in a try (`effect`): dropped, what it does was never done (stage 3 step 4c, where
+            // the try's test stopped reading it).
+            if used == 0 && matches!(&stmts[i].kind, StmtKind::Bind { value, .. } if self.holds_read(value) || can_fail(value, &self.frame.there) || self.calls_function(value) || self.contains_sink(value)) {
                 continue;
             }
+            // A test with a step that can fail in it, tied where its line is reached past a wait
+            // (`note_call`), read by what ties a call (`if (c) updates.send(…)`, the send's
+            // `after`), stays bound with that tie: written back into that `after`, it was made
+            // with it and tied to the block's start, so `if (order.loud ?? false)` past a wait
+            // read `order.loud` before the wait, where JavaScript reads it after (stage 3 step 4).
+            // Not one tied to conditions alone (`when(true, c)`, an `if` in an `if`): written back,
+            // it is an operand of the `&&` that joins them, tied where those before it hold
+            // (lower.rs `binary`). Nor one written back into a value (a write's, `state.k = c ? v
+            // : undefined`), read where that line is reached, as it is.
+            let conditions_alone = matches!(&stmts[i].after, Some(Expr { kind: ExprKind::Binary { op: BinOp::When, lhs, .. }, .. }) if matches!(lhs.kind, ExprKind::Bool(true)));
+            if stmts[i].after.is_some() && !conditions_alone && in_after(stmts, &h) && matches!(&stmts[i].kind, StmtKind::Bind { value, .. } if self.holds_read(value) || can_fail(value, &self.frame.there)) {
+                continue;
+            }
+            // A `switch`'s subject that reads or can fail stays bound where the switch is, as
+            // JavaScript reads it there, once. Written back into the one case choice that reads it,
+            // under a return before the switch (the answer's `when`), it was read in that answer's
+            // branch, and the text written back for it read it outside the return's `if`: another
+            // flow (stage 3 step 4: calc's `if (…) return status(400)` before `switch
+            // (req.json.op)`). Bound, it is read where its line is reached, as a subject read twice
+            // is.
+            if self.frame.subjects.contains(&h) && matches!(&stmts[i].kind, StmtKind::Bind { value, .. } if self.holds_read(value) || can_fail(value, &self.frame.there)) {
+                continue;
+            }
+            // An `if`'s test tied to conditions alone, written back into a value whose line isn't
+            // tied (an `else if`'s test, read by what its `if` joins: `fee = c2 ? 2 : fee`, made
+            // beside the outer `if`), keeps its hold there: `when(test, C)`, the test read where
+            // `C` holds, as JavaScript reads an `else if`'s test only where the `if` before it
+            // wasn't taken. Written back bare, `else if (req.json.details.level > 2)` was read
+            // whatever came before it, and failed for a body with no `details` that the `if` had
+            // answered (stage 3 step 4). (A throw's failure is answered by its `return`'s join
+            // under the conditions already: `c ? fail(…) : …`.)
+            let held = match &stmts[i].after {
+                Some(Expr { kind: ExprKind::Binary { op: BinOp::When, lhs, rhs }, .. })
+                    if matches!(lhs.kind, ExprKind::Bool(true))
+                        && self.frame.tests.contains(&h)
+                        && matches!(&stmts[i].kind, StmtKind::Bind { value, .. } if self.holds_read(value) || can_fail(value, &self.frame.there))
+                        && stmts.iter().enumerate().any(|(j, s)| j != i && s.after.is_none() && uses(&mut [s.clone()], &h) > 0) =>
+                {
+                    Some((**rhs).clone())
+                }
+                _ => None,
+            };
             let StmtKind::Bind { value, .. } = stmts.remove(i).kind else { unreachable!("found as a binding") };
+            let value = match held {
+                Some(c) => Expr { span: value.span, ..when(value, c) },
+                None => value,
+            };
             let mut inline = |e: &mut Expr| {
                 if matches!(&e.kind, ExprKind::Name(n) if *n == h) {
                     *e = value.clone();
@@ -1964,7 +2096,7 @@ impl<'s, 't> Reader<'s, 't> {
                     // condition) keeps its own while the statements inside are read.
                     let outer = std::mem::take(&mut self.frame.updates);
                     let mark = stmts.len();
-                    let made: Option<BTreeSet<String>> = self.frame.trying.last().map(|t| t.made.iter().map(|(n, _)| n.clone()).collect());
+                    let made: Option<BTreeSet<String>> = self.frame.trying.last().map(|t| t.made.iter().cloned().collect());
                     let waits = self.waits_here(s, block);
                     if waits.is_some()
                         && early
@@ -2208,7 +2340,7 @@ impl<'s, 't> Reader<'s, 't> {
                 match &r.argument {
                     Some(e) => {
                         self.exit(e, block)?;
-                        self.bind_answer_reads(stmts);
+                        self.bind_answer_steps(stmts);
                     }
                     None => self.bare_exit(block, at)?,
                 }
@@ -2308,7 +2440,7 @@ impl<'s, 't> Reader<'s, 't> {
             js::BindingPattern::AssignmentPattern(a) => {
                 let fallback = self.expr(&a.right)?;
                 let span = value.span;
-                let value = Expr { kind: ExprKind::Binary { op: BinOp::Coalesce, lhs: Box::new(value), rhs: Box::new(fallback) }, span };
+                let value = Expr { kind: ExprKind::Binary { op: BinOp::Fallback, lhs: Box::new(value), rhs: Box::new(fallback) }, span };
                 self.destructure(&a.left, value, decl, stmts)
             }
             js::BindingPattern::ObjectPattern(o) => {
@@ -2319,12 +2451,12 @@ impl<'s, 't> Reader<'s, 't> {
                     let part = if prop.computed {
                         let key = self.expr(prop.key.as_expression().expect("a computed key is an expression"))?;
                         read.push(Seg::Key(key.clone()));
-                        Expr { kind: ExprKind::Index { base: Box::new(base.clone()), key: Box::new(key) }, span }
+                        Expr { kind: ExprKind::Index { base: Box::new(base.clone()), key: Box::new(key), optional: false }, span }
                     } else {
                         let key = self.property_key(&prop.key, false)?;
                         let key_span = self.span(prop.key.span());
                         read.push(Seg::Field(key.clone(), key_span));
-                        Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key, span: key_span } }, span }
+                        Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key, span: key_span }, optional: false }, span }
                     };
                     self.destructure(&prop.value, part, decl, stmts)?;
                 }
@@ -2389,6 +2521,7 @@ impl<'s, 't> Reader<'s, 't> {
         if decl == Decl::Assign {
             return self.new_version(ts, span, value, stmts, false);
         }
+        let value = self.operands_first(value, stmts)?;
         let name = self.fresh(ts);
         self.note_call(&name, &value, span);
         stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name.clone(), span }, value }, span, after: None });
@@ -2419,6 +2552,7 @@ impl<'s, 't> Reader<'s, 't> {
             Local::Bound(_) => return fail(span, format!("\"{ts}\" is a const: declare it with let to give it a new value")),
             Local::Alias(_) => return fail(span, format!("\"{ts}\" is a part of what the handler received, which stays what it is: give the new value a name of its own")),
         };
+        let value = self.operands_first(value, stmts)?;
         let name = self.fresh(ts);
         self.note_call(&name, &value, span);
         stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name.clone(), span }, value }, span, after: None });
@@ -2426,17 +2560,49 @@ impl<'s, 't> Reader<'s, 't> {
         Ok(())
     }
 
+    /// A `switch` case's value of a local made of steps that can fail and of nothing that does
+    /// something (`r = 1 / v`, a calculation since stage 3 step 6; a comparison, a read of a
+    /// part), tied to its case alone and read once, by the value the `switch` joins (`join`):
+    /// written back into that case, where lower.rs ties its steps to the case being taken
+    /// (`taken_when`), as it ties a ternary's arm's. Bound on a line of its own, tied to
+    /// the case, the printer wrote what the lowering made of it so: `const guard = op === "inv" ?
+    /// true : undefined` and an `if` of its own above the `switch`, not the `switch` as written.
+    /// One tied to more than its case (an outer `if`'s condition, the returns above it, a wait)
+    /// stays bound: the join's case holds its own condition alone.
+    fn place_in_arms(&self, stmts: &mut Vec<Stmt>) {
+        'again: loop {
+            for i in 0..stmts.len() {
+                let StmtKind::Bind { name, value } = &stmts[i].kind else { continue };
+                let Some(Expr { kind: ExprKind::Binary { op: BinOp::When, lhs, rhs: cond }, .. }) = &stmts[i].after else { continue };
+                if !matches!(lhs.kind, ExprKind::Bool(true)) || !can_fail(value, &self.frame.there) || self.contains_sink(value) || self.calls_function(value) || self.holds_read(value) {
+                    continue;
+                }
+                let (name, value, cond) = (name.text.clone(), value.clone(), (**cond).clone());
+                if uses(stmts, &name) != 1 {
+                    continue;
+                }
+                for j in i + 1..stmts.len() {
+                    let StmtKind::Bind { value: joined, .. } = &mut stmts[j].kind else { continue };
+                    if into_arm(joined, &name, &cond, &value) {
+                        stmts.remove(i);
+                        continue 'again;
+                    }
+                }
+            }
+            return;
+        }
+    }
+
     /// A binding of a call that does something, made under a condition: tied to it if nothing
     /// reads the binding ([`Self::settle`]).
-    /// So is a step that can fail (a parse, S2) in a route, and outside a `try` in any other
-    /// handler or a function, where one ends it (lower.rs `chain_past`): under an `if` not taken,
-    /// JavaScript doesn't run it, so it doesn't fail there. (In a `try` outside a route it isn't
-    /// yet: tied there, a function's names can meet the handler's in the printer, which
-    /// statement-archive shows; S2 2c.) A read of the host's is tied in every handler, in a
-    /// `try` too: it is asked where its line is reached, as JavaScript asks it (S2 4), so under
-    /// an `if` not taken in a websocket's `try` it isn't asked.
+    /// So is a step that can fail (a parse, S2), in every handler and function, in a `try` too:
+    /// under an `if` not taken JavaScript doesn't run it, so it doesn't fail there, outside a
+    /// `try` where one ends the lines (lower.rs `chain_past`) and in one, whose catch runs where
+    /// a step in it failed (`caught`, stage 3 step 4c). A read of the host's is tied in every
+    /// handler, in a `try` too: it is asked where its line is reached, as JavaScript asks it (S2
+    /// 4), so under an `if` not taken in a websocket's `try` it isn't asked.
     fn note_call(&mut self, name: &str, value: &Expr, span: Span) {
-        if (self.contains_sink(value) || self.calls_function(value) || self.holds_read(value) || ((self.frame.route || self.frame.trying.is_empty()) && can_fail(value)))
+        if (self.contains_sink(value) || self.calls_function(value) || self.holds_read(value) || can_fail(value, &self.frame.there))
             && let Some(trigger) = self.trigger(span)
         {
             self.frame.guarded_calls.push((name.to_string(), trigger));
@@ -2523,10 +2689,22 @@ impl<'s, 't> Reader<'s, 't> {
             }
             other => {
                 let value = self.expr(other)?;
-                if !self.frame.trying.is_empty() && !self.contains_sink(&value) {
-                    // `parse(x)` alone, in a try block: what it gives is tested, as JavaScript's
-                    // would throw there.
-                    self.tried(value, stmts);
+                // `fin(req.json.k ?? "none")`: its operands first, in a try block, a call of a
+                // function as a step's.
+                let value = self.operands_first(value, stmts)?;
+                if !self.frame.trying.is_empty() && (!self.contains_sink(&value) || self.fallible(&value)) {
+                    // `parse(x)` alone, in a try block: bound, so the lines below wait for it not
+                    // failing, as JavaScript's would throw there; so a request alone, whose
+                    // failure runs the catch (stage 3 step 4c), and the lines below skip it, as
+                    // past a `fetch` that rejected. A call of a function that does something, or
+                    // a request, is kept where it is reached, as any binding of one nothing reads
+                    // (`note_call`): the try's test was once what it gave, and kept it so; since
+                    // stage 3 step 4c it is what failed, and nothing else reads the binding.
+                    let named = self.tried(value.clone(), stmts);
+                    if let ExprKind::Name(n) = &named.kind {
+                        let n = n.clone();
+                        self.note_call(&n, &value, at);
+                    }
                     return Ok(());
                 }
                 let after = if self.contains_sink(&value) || self.calls_function(&value) { self.trigger(at) } else { None };
@@ -2670,12 +2848,12 @@ impl<'s, 't> Reader<'s, 't> {
             TargetPattern::Name(ts, span) => self.new_version(ts, *span, value, stmts, false),
             TargetPattern::Default(inner, fallback) => {
                 let span = value.span;
-                self.destructure_target(inner, binary_at(BinOp::Coalesce, value, fallback.clone(), span), stmts)
+                self.destructure_target(inner, binary_at(BinOp::Fallback, value, fallback.clone(), span), stmts)
             }
             TargetPattern::Record(fields, at) => {
                 let base = self.once(value, *at, stmts);
                 for (key, span, pattern) in fields {
-                    let part = Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key.clone(), span: *span } }, span: *span };
+                    let part = Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key.clone(), span: *span }, optional: false }, span: *span };
                     self.destructure_target(pattern, part, stmts)?;
                 }
                 Ok(())
@@ -2790,7 +2968,7 @@ impl<'s, 't> Reader<'s, 't> {
             }
             Place::Store(collection, span, key) => {
                 self.check_unwritten(collection, at)?;
-                Ok(Expr { kind: ExprKind::Index { base: Box::new(Expr { kind: ExprKind::Name(collection.clone()), span: *span }), key: Box::new(key.clone()) }, span: at })
+                Ok(Expr { kind: ExprKind::Index { base: Box::new(Expr { kind: ExprKind::Name(collection.clone()), span: *span }), key: Box::new(key.clone()), optional: false }, span: at })
             }
             Place::Member(root, span, path) => {
                 let mut e = self.identifier(root, *span)?;
@@ -2803,7 +2981,7 @@ impl<'s, 't> Reader<'s, 't> {
     }
 
     /// What `place` holds as `++` and `--` read it: an absent value is 0, a counter's start,
-    /// where JavaScript's would be NaN.
+    /// where JavaScript's would be NaN; a null is 0 too, as JavaScript reads it (`??`).
     fn held_or_zero(&mut self, place: &Place, at: Span) -> R<Expr> {
         let held = self.read_place(place, at)?;
         let zero = Expr { kind: ExprKind::Number { value: 0.0, text: "0".into() }, span: at };
@@ -2867,8 +3045,21 @@ impl<'s, 't> Reader<'s, 't> {
                 // binds it to a name of its own.
                 let key = self.read_under_conditions(key, at, stmts);
                 let value = self.read_under_conditions(value, at, stmts);
+                // A read of a part in the key fails where JavaScript throws, which it does only
+                // where the write is reached (stage 3 step 4): `if (c) notes[b.id] = v` reads no
+                // `b.id` where `c` doesn't hold. Held to the conditions as the value is, the key
+                // is `notes[c ? b.id : undefined]`, its read in the branch (lower.rs `branch`). So
+                // is any other step in it that can fail: a comparison (step 5), a calculation
+                // (step 6: tidewheel's `inputs[`…${Math.floor(random * 1000000000)}`]` in an `if`
+                // below a `return`, made and failed on every path, where JavaScript makes it only
+                // where the write is reached).
+                let key = if reads_a_part(&key) || can_fail(&key, &self.frame.there) { self.guarded(key) } else { key };
+                // Held to its key and value not failing, as a call is to its operands
+                // (`operands_first`): `notes[c ?? "k"] = v` writes nothing where `c`'s read failed.
+                let before = self.made_now();
                 let key = self.tried(key, stmts);
                 let value = self.tried(value, stmts);
+                self.go_on_if_arrived(&before, stmts)?;
                 let value = self.guarded(value);
                 stmts.push(Stmt { kind: StmtKind::CollectionWrite { collection: Name { text: collection, span }, key, value }, span: at, after: self.held(self.after_value()) });
                 Ok(())
@@ -2894,7 +3085,9 @@ impl<'s, 't> Reader<'s, 't> {
             let key = self.expr(&c.expression)?;
             self.site(at, "deletes", vec![key.clone()]);
             let key = self.read_under_conditions(key, at, stmts);
+            let before = self.made_now();
             let key = self.tried(key, stmts);
+            self.go_on_if_arrived(&before, stmts)?;
             let key = self.guarded(key);
             self.frame.written.insert(collection.clone());
             let collection = self.name(&collection, c.object.span());
@@ -3000,7 +3193,9 @@ impl<'s, 't> Reader<'s, 't> {
         if self.frame.waited.is_some() && self.frame.early.written.as_ref().is_some_and(|ks| ks.contains(&key)) {
             return fail(at, format!("state.{key} is written above the returns before the action's first wait and again after the wait, so a run that returned there keeps the first value: the text can't show that as written. Write it once, above the returns or after the wait"));
         }
+        let before = self.made_now();
         let value = self.tried(value, stmts);
+        self.go_on_if_arrived(&before, stmts)?;
         let twice = || fail(at, format!("state.{key} is written twice, in an if (… !== undefined) and elsewhere: a run writes a key once"));
         if let Some(after) = self.after_guard() {
             if self.frame.writes.iter().any(|(k, ..)| *k == key) || self.frame.tied.contains(&key) {
@@ -3053,7 +3248,7 @@ impl<'s, 't> Reader<'s, 't> {
     /// What reaches the statement being read, in the order the run meets it
     /// ([`super::reached`]): how the body's run began, then each condition and each statement
     /// before it, as read. Today's ways of holding a step back each read a part of this (`live`,
-    /// `trigger`, `held`, `cond_since`); this reads it all, and is only recorded.
+    /// `trigger`, `held`); this reads it all, and is only recorded.
     fn reached_here(&self) -> Vec<Atom> {
         let mut path = vec![self.frame.entry.clone().unwrap_or(Atom::Entry)];
         let mut marks = self.frame.marks.iter().peekable();
@@ -3175,7 +3370,9 @@ impl<'s, 't> Reader<'s, 't> {
     /// don't hold.
     fn guarded(&self, value: Expr) -> Expr {
         match self.live() {
-            Some(c) => when(value, c),
+            // Where the text says it: the value's own place, not a span from it to the
+            // conditions, which may be written before it (a `try`'s).
+            Some(c) => Expr { span: value.span, ..when(value, c) },
             None => value,
         }
     }
@@ -3213,13 +3410,18 @@ impl<'s, 't> Reader<'s, 't> {
     /// they change holds `if c then a else b` (§5).
     fn if_statement(&mut self, f: &js::IfStatement, block: Block, stmts: &mut Vec<Stmt>, start: usize) -> R<Ret> {
         let at = self.span(f.span);
-        if let Some(x) = self.present(&f.test)? {
+        if self.ties(f)
+            && let Some(x) = self.present(&f.test)?
+        {
             return self.after_block(f, x, block, stmts, at);
         }
         let cond = self.cond(&f.test)?;
         // A `++` in the condition counts before either branch, which reads what it made.
         self.flush_updates(stmts, stmts.len(), start)?;
         let cond = self.hide(cond, "cond", stmts);
+        if let ExprKind::Name(n) = &cond.kind {
+            self.frame.tests.insert(n.clone());
+        }
         // A condition with no value runs neither branch (§6.4).
         let branches = vec![(Guard::Branch(cond.clone()), Some(statements_of(&f.consequent))), (Guard::Branch(no_case(&cond)), f.alternate.as_ref().map(statements_of))];
         let mut paths = self.branches(branches, block, stmts)?;
@@ -3285,157 +3487,46 @@ impl<'s, 't> Reader<'s, 't> {
         let exits = self.frame.exits.len();
         let writes = self.frame.writes.clone();
         self.frame.depth += 1;
-        self.frame.trying.push(Trying { guards: self.frame.guards.len(), made: Vec::new(), exits: Vec::new(), reads: Vec::new() });
+        self.frame.trying.push(Trying { made: Vec::new(), held: BTreeMap::new(), so_far: None });
         self.scopes.push(HashMap::new());
         let ret = self.list(tried, block, stmts);
         self.scopes.pop();
-        let trying = self.frame.trying.pop().expect("pushed above");
+        self.frame.trying.pop().expect("pushed above");
         self.frame.depth -= 1;
         let ret = ret?;
         if let Some(e) = self.frame.exits[exits..].iter().find(|e| matches!(e.kind, ExitKind::Switch { .. })) {
             return fail(e.span, "a switch that returns, inside try, comes in a later slice: set a let in it, and return after the try");
         }
-        // Each test with where its binding is among the block's statements: they are tested in
-        // the order the block makes them, as JavaScript runs its lines. A test reads its step
-        // only where those before it passed (`and` reads its parts in turn), so a read tested
-        // after a `throw` below it was not asked where the throw was taken (S2 4, the grids'
-        // "before a throw in a try").
-        let place = |name: &str| stmts[from..].iter().position(|s| matches!(&s.kind, StmtKind::Bind { name: n, .. } if n.text == name)).unwrap_or(usize::MAX);
-        let mut placed: Vec<(usize, Expr)> = Vec::new();
-        // The names whose arriving is tested: a step that can fail bound to one says by it that
-        // it failed, as what failed gives no value.
-        let mut tested_names: BTreeSet<String> = BTreeSet::new();
-        for (name, cond) in &trying.made {
-            let value = stmts[from..].iter().find_map(|s| match &s.kind {
-                StmtKind::Bind { name: n, value } if n.text == *name => Some(value),
-                _ => None,
-            });
-            if value.is_some_and(|v| self.fails_by_absence(v)) {
-                placed.push((place(name), arrived(Expr { kind: ExprKind::Name(name.clone()), span: at }, cond.as_ref())));
-                tested_names.insert(name.clone());
-            }
-        }
-        // A binding whose only steps that can fail are reads: tested by its reads not failing,
-        // the test the lines below it were held to (`go_on_if_arrived`), which says their failure.
-        let read_names: BTreeSet<String> = trying.reads.iter().map(|(n, _)| n.clone()).collect();
-        placed.extend(trying.reads.iter().map(|(n, t)| (place(n), t.clone())));
-        placed.sort_by_key(|(at, _)| *at);
-        let mut tests: Vec<Expr> = placed.into_iter().map(|(_, t)| t).collect();
-        // Each return's answer, bound so that its arriving is tested where it is reached.
-        for (i, cond) in trying.exits {
-            let mut exit = self.frame.exits[i].clone();
-            let ExitKind::One(answer) = &mut exit.kind else { unreachable!("refused above") };
-            let mut parts: Vec<&mut Expr> = Vec::new();
-            match answer {
-                Answer::Response(r) => {
-                    // An absent body a `?? status(…)` answers isn't a failure.
-                    if r.missing.is_none() {
-                        parts.extend(r.body.as_mut());
-                    }
-                    parts.extend(r.status.as_mut());
-                    parts.extend(r.headers.as_mut());
-                }
-                Answer::Value { value, fields: Some(fields), .. } => {
-                    // Each field bound once, read by the value and the output alike.
-                    let mut named = Vec::new();
-                    for (_, v, _) in fields.iter_mut() {
-                        if self.fails_by_absence(v) {
-                            let old = v.clone();
-                            *v = self.answered(old.clone(), stmts);
-                            tests.push(arrived(v.clone(), cond.as_ref()));
-                            if let ExprKind::Name(n) = &v.kind {
-                                tested_names.insert(n.clone());
-                            }
-                            named.push((old, v.clone()));
-                        }
-                    }
-                    walk(value, &mut |e| {
-                        if let Some((_, n)) = named.iter().find(|(old, _)| old == e) {
-                            *e = n.clone();
-                            return false;
-                        }
-                        true
-                    });
-                }
-                Answer::Value { value, .. } => parts.push(value),
-                Answer::Nothing => {}
-            }
-            for part in parts {
-                // Not a read bound at its return (`bind_answer_reads`): its failure is tested
-                // above, and a read that finds nothing answers that, as JavaScript's `undefined`.
-                let read = matches!(&part.kind, ExprKind::Name(n) if read_names.contains(n));
-                if !read && self.fails_by_absence(part) {
-                    *part = self.answered(part.clone(), stmts);
-                    tests.push(arrived(part.clone(), cond.as_ref()));
-                    if let ExprKind::Name(n) = &part.kind {
-                        tested_names.insert(n.clone());
-                    }
-                }
-            }
-            self.frame.exits[i] = exit;
-        }
-        // A step that can fail whose failure no tested value says (`typeof JSON.parse(t)`,
-        // `JSON.parse(t) ?? 0`): the block succeeds only where nothing in it failed too, as
-        // JavaScript's catch runs on whatever threw (S2 2e). One bound to a tested name says it
-        // already, and is left as it was.
-        let defs = &self.defs;
+        // The block succeeds where none of its steps failed, and its catch runs where one did, as
+        // JavaScript's runs on whatever threw and on nothing else (stage 3 step 4c): `ok` is
+        // `!has_value(failure)`, the failure of the block's steps (lower.rs `caught`, the first
+        // that failed; a step not reached gives none). A value that is merely missing (a field
+        // the body lacks, a function that returned nothing) is no failure, as JavaScript's
+        // `undefined` throws nothing; before 4c the block tested that its values arrived, and its
+        // catch ran on a missing one with `e` nothing. A return's steps are the block's
+        // (`bind_answer_steps`). A function's steps (a lambda's) are its own, not the block's
+        // (lower.rs `caught` reads the block's alone).
         let calls = self.call_nouns();
         let reads = self.read_nouns();
-        let fails = |x: &Expr| can_fail_here(x, defs, &self.failing, &calls, &reads);
-        // Said: reached from a tested name's value only through what is nothing when it is given
-        // nothing (`said`). A function's steps (a lambda's) are its own, not the block's
-        // (lower.rs `caught` reads the block's alone).
-        let leaf = |name: &str| -> Option<&'static str> {
-            if matches!(defs.get(name), Some(Def::Holon { .. })) {
-                return None;
+        let mut can = false;
+        each_expr(&mut stmts[from..], &mut |x| {
+            if matches!(x.kind, ExprKind::Lambda { .. }) {
+                return false;
             }
-            let name = super::lower::alias(name);
-            holon_core::GENESIS.iter().find(|g| **g == name).copied()
-        };
-        let mut said: HashSet<*const Expr> = HashSet::new();
-        for s in &stmts[from..] {
-            if let StmtKind::Bind { name, value } = &s.kind
-                && tested_names.contains(&name.text)
-            {
-                said_in(value, &fails, &leaf, &mut said);
-            }
+            can |= can_fail_here(x, &self.defs, &self.failing, &calls, &reads, &self.frame.there);
+            !can
+        });
+        if !can {
+            return fail(at, "nothing in this try can fail, so its catch never runs: write its statements without it");
         }
-        // A binding's reads tested by their failure are said by that test.
-        for s in &mut stmts[from..] {
-            if let StmtKind::Bind { name, value } = &mut s.kind
-                && read_names.contains(&name.text)
-            {
-                walk(value, &mut |x| {
-                    if reads_here(x, &reads) {
-                        said.insert(x as *const Expr);
-                    }
-                    !matches!(x.kind, ExprKind::Lambda { .. })
-                });
-            }
-        }
-        let mut unsaid = false;
-        for s in &mut stmts[from..] {
-            each_expr(std::slice::from_mut(s), &mut |x| {
-                if matches!(x.kind, ExprKind::Lambda { .. }) {
-                    return false;
-                }
-                unsaid |= fails(x) && !said.contains(&(x as *const Expr));
-                true
-            });
-        }
-        // What failed, read by the test where a failure is unsaid, and by `catch (e)`.
-        let failure = (unsaid || param.is_some()).then(|| self.hide(Expr { kind: ExprKind::Caught { tried: block_at }, span: at }, "failure", stmts));
+        // What failed: read by the test, and by `catch (e)`.
+        let failure = self.hide(Expr { kind: ExprKind::Caught { tried: block_at }, span: at }, "failure", stmts);
         // Not a value a `try` around this one tests: nothing where nothing failed.
-        if let Some(ExprKind::Name(n)) = failure.as_ref().map(|f| &f.kind) {
+        if let ExprKind::Name(n) = &failure.kind {
             let n = n.clone();
             self.unmade(&n);
         }
-        if unsaid && let Some(f) = &failure {
-            tests.push(Expr { kind: ExprKind::Not(Box::new(has_value(f.clone()))), span: at });
-        }
-        let Some(ok) = conj(tests) else {
-            return fail(at, "nothing in this try can fail, so its catch never runs: write its statements without it");
-        };
+        let ok = Expr { kind: ExprKind::Not(Box::new(has_value(failure.clone()))), span: at };
         // Bound where the try is, and kept bound where it is read once (by the catch alone): the
         // try's own row, which the editor draws its outcome on.
         let mut ok_name = None;
@@ -3457,17 +3548,22 @@ impl<'s, 't> Reader<'s, 't> {
         // or a request on a line above the one that failed is made, and one below it isn't (the
         // lines after a line that may fail are held to what it made arriving, `go_on_if_arrived`).
         // A return answers where it is reached and what it answers arrived: its conditions name
-        // its branches alone, so `ok`, which tests both, says so.
+        // its branches alone, so `ok`, which tests both, says so. `ok` first, as JavaScript reads
+        // the block: a return below a line that threw isn't reached, so its condition isn't read,
+        // and core's `and` stops at the first false (eval.rs `choose`). Last, a condition whose
+        // steps were held back by the failure (`if (!c.scope.includes(w))` below a `c.iss` that
+        // failed, S2) has no value, which an `and` stops at too, and the route answered nothing
+        // where JavaScript runs the catch (stage 3 step 8).
         for e in &mut self.frame.exits[exits..] {
-            e.cond = conj(e.cond.take().into_iter().chain([ok.clone()]));
+            e.cond = conj([ok.clone()].into_iter().chain(e.cond.take()));
         }
         // B sees what A left: each name and state key as the last assignment reached in A gave
         // it ([`Self::join_arrivals`]).
         let mut a = Path { scopes: self.scopes.clone(), writes: self.frame.writes.clone(), exits: self.frame.exits.len() - exits, ret };
         // `e` in the catch alone: the failure, where one is caught.
         let shadowed = param.as_ref().map(|p| (p.text.clone(), self.scopes.last().and_then(|s| s.get(&p.text)).cloned()));
-        if let (Some(p), Some(f)) = (&param, &failure) {
-            self.bind_local(&p.text, Local::Alias(f.clone()));
+        if let Some(p) = &param {
+            self.bind_local(&p.text, Local::Alias(failure.clone()));
         }
         let b = self.branches(vec![(Guard::Branch(otherwise(&ok)), Some(catch))], block, stmts);
         if let Some((name, was)) = shadowed {
@@ -3508,7 +3604,7 @@ impl<'s, 't> Reader<'s, 't> {
         // A `let` given no value before the try and the failure in the catch (`let f; try { … }
         // catch (e) { f = e }`) holds the failure: where the block succeeded nothing failed, so
         // the failure is nothing there, as the `let` is (2e: how the printer names a failure).
-        if let Some(ExprKind::Name(failed)) = failure.as_ref().map(|f| &f.kind) {
+        if let ExprKind::Name(failed) = &failure.kind {
             for d in 0..a.scopes.len().min(b.scopes.len()) {
                 let set: Vec<(String, Local)> = b.scopes[d]
                     .iter()
@@ -3523,7 +3619,7 @@ impl<'s, 't> Reader<'s, 't> {
                 }
             }
         }
-        let sure_ok = if sure(&ok) { ok } else { binary(BinOp::Coalesce, ok, Expr { kind: ExprKind::Bool(false), span: at }) };
+        let sure_ok = if sure(&ok) { ok } else { binary(BinOp::Fallback, ok, Expr { kind: ExprKind::Bool(false), span: at }) };
         self.join(&Choice::If(sure_ok), vec![a], b, stmts, start, at)?;
         // `try { p = JSON.parse(t) } catch {}` tests nothing: what failed is left out, as
         // JavaScript's is, and `ok` read by nothing isn't made. It is how the printer writes a
@@ -3539,8 +3635,7 @@ impl<'s, 't> Reader<'s, 't> {
         // What failed, read by nothing (`catch (e)` with `e` unread, its test not needed): not
         // made. A return reads it from the frame's exits, not from `stmts`: kept while the catch
         // names `e` at all.
-        if let Some(ExprKind::Name(name)) = failure.map(|f| f.kind)
-            && !unsaid
+        if let ExprKind::Name(name) = failure.kind
             && !param.as_ref().is_some_and(|p| catch.iter().any(|s| word_in(&self.src[s.span().start as usize..s.span().end as usize], &p.text)))
             && uses(stmts, &name) == 0
             && let Some(i) = stmts[from..].iter().position(|s| matches!(&s.kind, StmtKind::Bind { name: n, .. } if n.text == name))
@@ -3548,6 +3643,118 @@ impl<'s, 't> Reader<'s, 't> {
             stmts.remove(from + i);
         }
         Ok(ret)
+    }
+
+    /// In a `try` block, a line's doing (a call, a write, a send) is made only where what can
+    /// fail to its left didn't, as JavaScript reads a line left to right and throws at the part
+    /// that fails: `fin(req.json.k ?? "none")` calls no `fin` where `req.json` is nothing, though
+    /// `??` gives `"none"` there. Each operand of a step that does something (a function of the
+    /// flow's too) that can fail and does nothing itself is bound first ([`Self::tried`]), and the
+    /// line is held to it as the lines below it are ([`Self::go_on_if_arrived`]). Outside a `try`
+    /// the chain holds it (lower.rs `stmt_tied`, the line's own steps to its left).
+    fn operands_first(&mut self, value: Expr, stmts: &mut Vec<Stmt>) -> R<Expr> {
+        if self.frame.trying.is_empty() || !(self.contains_sink(&value) || self.calls_function(&value)) {
+            return Ok(value);
+        }
+        let before = self.made_now();
+        let mut value = value;
+        self.lift_operands(&mut value, stmts, &mut false);
+        self.go_on_if_arrived(&before, stmts)?;
+        Ok(value)
+    }
+
+    /// The names the innermost `try` block has made so far; none outside one.
+    fn made_now(&self) -> BTreeSet<String> {
+        self.frame.trying.last().map(|t| t.made.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// [`Self::operands_first`]'s binding: in `e`, each operand of a step that does something
+    /// that can fail and does nothing itself, bound in place, left to right; one that does
+    /// something is looked into in turn. Only while nothing to its left does or reads anything
+    /// (`passed`): bound above the line, it is read first, and JavaScript reads a line's parts in
+    /// order, so `f(notes[k] ?? g(), req.json.line)` keeps its read of `req.json.line` where it
+    /// is (its call held by nothing of it, as before). Not in a branch (`c ? f(x) : …`, the right
+    /// of `&&`, `||` or `??`), where JavaScript reads it only where the branch is taken, nor in a
+    /// function written in place, which is its own.
+    fn lift_operands(&mut self, e: &mut Expr, stmts: &mut Vec<Stmt>, passed: &mut bool) {
+        if !(self.contains_sink(e) || self.calls_function(e)) {
+            *passed |= self.holds_read(e);
+            return;
+        }
+        match &mut e.kind {
+            ExprKind::Call { args, .. } | ExprKind::Method { args, .. } | ExprKind::Leaf { args, .. } | ExprKind::TextOrList { args, .. } => {
+                for a in args.iter_mut() {
+                    self.lift_operand(&mut a.value, stmts, passed);
+                }
+                // The step itself does something: what is right of it comes after.
+                *passed = true;
+            }
+            // What a method is called on is read first, an operand as a step's first one is; then
+            // the method, its other arguments with it (stage 3 step 8).
+            ExprKind::Called { base, call, .. } => {
+                self.lift_operand(base, stmts, passed);
+                self.lift_operands(call, stmts, passed);
+            }
+            ExprKind::Paren(x) | ExprKind::Not(x) | ExprKind::Truthy(x) | ExprKind::Field { base: x, .. } => self.lift_operands(x, stmts, passed),
+            ExprKind::Index { base, key, .. } => {
+                self.lift_operands(base, stmts, passed);
+                self.lift_operands(key, stmts, passed);
+            }
+            ExprKind::Binary { op: BinOp::And | BinOp::Or | BinOp::Coalesce | BinOp::Fallback | BinOp::When, lhs, .. } => {
+                self.lift_operands(lhs, stmts, passed);
+                *passed = true;
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.lift_operands(lhs, stmts, passed);
+                self.lift_operands(rhs, stmts, passed);
+            }
+            ExprKind::Record { spread, fields } => {
+                if let Some(x) = spread {
+                    self.lift_operands(x, stmts, passed);
+                }
+                for (_, v) in fields.iter_mut() {
+                    self.lift_operands(v, stmts, passed);
+                }
+            }
+            ExprKind::List(xs) => {
+                for x in xs.iter_mut() {
+                    self.lift_operands(x, stmts, passed);
+                }
+            }
+            _ => *passed = true,
+        }
+    }
+
+    /// [`Self::lift_operands`] for one operand `x`: looked into where it does something, bound in
+    /// place where it can fail and nothing left of it did or read anything, else passed. One that
+    /// reads what its method is called on (`ExprKind::Receiver`) stays in that method's call.
+    fn lift_operand(&mut self, x: &mut Expr, stmts: &mut Vec<Stmt>, passed: &mut bool) {
+        if self.contains_sink(x) || self.calls_function(x) {
+            self.lift_operands(x, stmts, passed);
+        } else if !*passed && self.fallible(x) && !reads_its_receiver(x) {
+            let span = x.span;
+            let v = std::mem::replace(x, Expr { kind: ExprKind::Bool(false), span });
+            *x = self.tried(v, stmts);
+        } else {
+            *passed |= self.holds_read(x);
+        }
+    }
+
+    /// Whether a step in `e` can fail, a function written in place aside.
+    fn fallible(&self, e: &Expr) -> bool {
+        if never_fails(e) {
+            return false;
+        }
+        let (reads, calls) = (self.read_nouns(), self.call_nouns());
+        let mut found = false;
+        walk(&mut e.clone(), &mut |x| {
+            if matches!(x.kind, ExprKind::Lambda { .. }) {
+                return false;
+            }
+            found |= can_fail_here(x, &self.defs, &self.failing, &calls, &reads, &self.frame.there);
+            !found
+        });
+        found
     }
 
     /// A value a `try` block writes, bound so that its arriving is tested (§8); outside one,
@@ -3559,96 +3766,100 @@ impl<'s, 't> Reader<'s, 't> {
         self.hide(value, "tried", stmts)
     }
 
-    /// A part of a return's answer in a `try` block, bound once: tested by the block that holds
-    /// the return, and by no other.
-    fn answered(&mut self, value: Expr, stmts: &mut Vec<Stmt>) -> Expr {
-        if matches!(value.kind, ExprKind::Name(_)) {
-            return value;
-        }
-        let named = self.hide(value, "answer", stmts);
-        if let ExprKind::Name(n) = &named.kind {
-            let n = n.clone();
-            self.unmade(&n);
-        }
-        named
-    }
-
-    /// A binding just named: in a `try` block, kept with the conditions it is made under there,
-    /// as its value arriving is the block succeeding (§8).
+    /// A binding just named: in a `try` block, kept, as the lines below it wait for its steps
+    /// not failing ([`Self::go_on_if_arrived`], §8).
     fn made(&mut self, name: &str) {
-        if let Some(t) = self.frame.trying.last() {
-            let cond = self.cond_since(t.guards);
-            self.frame.trying.last_mut().expect("there is one").made.push((name.to_string(), cond));
+        if let Some(t) = self.frame.trying.last_mut() {
+            t.made.push(name.to_string());
         }
     }
 
-    /// After a statement in a `try` block, the rest of it runs only where what the statement made
-    /// arrived, as the rest of JavaScript's is skipped once a statement throws: a call bound after
-    /// a failure isn't made, a function after it isn't entered (§8). `before`: the names the block
-    /// had made before the statement; a value that can't fail holds nothing back.
-    ///
-    /// A value whose only steps that can fail are reads of the host's (S2 step 4) holds the rest
-    /// to its reads not failing instead: a read that finds nothing (a missing file, no row) gives
-    /// nothing and the lines below go on, as JavaScript's do past an `undefined`; one that can't
-    /// be done fails by its `failed`, and the lines below it aren't reached.
+    /// After a statement in a `try` block, the rest of it runs only where no step the statement
+    /// made failed, as the rest of JavaScript's is skipped once a statement throws: a call bound
+    /// after a failure isn't made, a function after it isn't entered (§8). `before`: the names the
+    /// block had made before the statement; a value with no step that can fail holds nothing
+    /// back, nor one that is merely missing (a field the body lacks, a function that returned
+    /// nothing, a read that finds nothing), as JavaScript goes on past an `undefined` (stage 3
+    /// step 4c; before it, a value's arriving was its test, and a missing one stopped the lines
+    /// below and ran the catch).
     fn go_on_if_arrived(&mut self, before: &BTreeSet<String>, stmts: &mut Vec<Stmt>) -> R<()> {
         let Some(t) = self.frame.trying.last() else { return Ok(()) };
-        let new: Vec<(String, Option<Expr>)> = t.made.iter().filter(|(n, _)| !before.contains(n)).cloned().collect();
-        for (name, cond) in new {
+        let holding = |n: &String| t.held.get(n).is_some_and(|(i, test)| matches!(self.frame.guards.get(*i), Some(Guard::Arrived(c)) if c == test));
+        let new: Vec<String> = t.made.iter().filter(|n| !before.contains(*n) && !holding(n)).cloned().collect();
+        for name in new {
             let Some((value, span)) = stmts.iter().rev().find_map(|s| match &s.kind {
                 StmtKind::Bind { name: n, value } if n.text == name => Some((value.clone(), s.span)),
                 _ => None,
             }) else {
                 continue;
             };
-            if never_fails(&value) {
+            if !self.fallible(&value) {
                 continue;
             }
-            let test = if self.fails_by_absence(&value) {
-                arrived(Expr { kind: ExprKind::Name(name), span }, cond.as_ref())
-            } else {
-                // Nothing where the reads weren't reached (a read is tied to its reach), so no
-                // condition is needed beside it.
-                let failure = self.hide(Expr { kind: ExprKind::Caught { tried: value.span }, span }, "failure", stmts);
-                if let ExprKind::Name(n) = &failure.kind {
-                    let n = n.clone();
-                    self.unmade(&n);
-                }
-                let test = Expr { kind: ExprKind::Not(Box::new(has_value(failure))), span };
-                if let Some(t) = self.frame.trying.last_mut() {
-                    t.reads.push((name.clone(), test.clone()));
-                }
-                test
+            // Nothing where the steps weren't reached (a step that can fail is tied to its reach),
+            // so no condition is needed beside it.
+            let named = Expr { kind: ExprKind::Name(name.clone()), span };
+            let failure = self.failure_at(&named, value.span, span, stmts);
+            // The first failure of the lines so far: where a line wasn't reached, its own is
+            // nothing, and the one above it's is still there.
+            let so_far = self.frame.trying.last().and_then(|t| t.so_far.clone());
+            let failure = match &so_far {
+                Some((_, before)) => self.hide(leaf("coalesce", &[], vec![before.clone(), failure], span), "failure", stmts),
+                None => failure,
             };
-            let guard = self.frame.guards.len();
-            self.hold(Guard::Arrived(test.clone()), span)?;
+            if let ExprKind::Name(n) = &failure.kind {
+                let n = n.clone();
+                self.unmade(&n);
+            }
+            let test = Expr { kind: ExprKind::Not(Box::new(has_value(failure.clone()))), span };
+            // In the place of the guard on the lines so far where it is the last held (its test
+            // the weaker: a line fails where one above it did), else beside the others.
+            let replaced = so_far.and_then(|(at, _)| {
+                let last = self.frame.guards.len().checked_sub(1)?;
+                let t = self.frame.trying.last()?;
+                let ours = t.held.values().any(|(i, c)| *i == at && matches!(self.frame.guards.get(at), Some(Guard::Arrived(g)) if g == c));
+                (at == last && ours).then_some(at)
+            });
+            let guard = match replaced {
+                Some(at) => {
+                    self.frame.guards[at] = Guard::Arrived(test.clone());
+                    if let Some(t) = self.frame.trying.last_mut() {
+                        for (i, c) in t.held.values_mut() {
+                            if *i == at {
+                                *c = test.clone();
+                            }
+                        }
+                    }
+                    at
+                }
+                None => {
+                    let at = self.frame.guards.len();
+                    self.hold(Guard::Arrived(test.clone()), span)?;
+                    at
+                }
+            };
+            if let Some(t) = self.frame.trying.last_mut() {
+                t.held.insert(name, (guard, test.clone()));
+                t.so_far = Some((guard, failure));
+            }
             self.frame.arrivals.push(Arrival { guard, test, scopes: self.scopes.clone(), writes: self.frame.writes.clone() });
         }
         Ok(())
     }
 
-    /// Whether a value a `try` block made says by its arriving whether it failed (§8): one that
-    /// isn't a literal, unless the only steps in it that can fail are reads of the host's. A read
-    /// that finds nothing fails nowhere (JavaScript's `undefined` is no throw); one that can't be
-    /// done fails by its own `failed` (S2 step 4), which the block's test reads instead.
-    fn fails_by_absence(&self, v: &Expr) -> bool {
-        if never_fails(v) {
-            return false;
+    /// The failure (`Caught`) of the block's steps in `tried`, written at `at`, for the value
+    /// `named` was bound to there, kept bound where it was made (`failure_tested`), as its
+    /// failure is read where the steps were.
+    fn failure_at(&mut self, named: &Expr, tried: Span, at: Span, stmts: &mut Vec<Stmt>) -> Expr {
+        let failure = self.hide(Expr { kind: ExprKind::Caught { tried }, span: at }, "failure", stmts);
+        if let ExprKind::Name(n) = &failure.kind {
+            let n = n.clone();
+            self.unmade(&n);
         }
-        let (reads, calls) = (self.read_nouns(), self.call_nouns());
-        let (mut read, mut other) = (false, false);
-        walk(&mut v.clone(), &mut |x| {
-            if matches!(x.kind, ExprKind::Lambda { .. }) {
-                return false;
-            }
-            if reads_here(x, &reads) {
-                read = true;
-            } else if can_fail_here(x, &self.defs, &self.failing, &calls, &reads) {
-                other = true;
-            }
-            !other
-        });
-        !read || other
+        if let ExprKind::Name(n) = &named.kind {
+            self.frame.failure_tested.insert(n.clone());
+        }
+        failure
     }
 
     /// A condition the statements after this one run under, beside those they had: a `return`
@@ -3724,7 +3935,7 @@ impl<'s, 't> Reader<'s, 't> {
         let calls = self.call_nouns();
         let reads = self.read_nouns();
         each_expr(&mut body, &mut |x| {
-            fails |= can_fail_here(x, &self.defs, &self.failing, &calls, &reads);
+            fails |= can_fail_here(x, &self.defs, &self.failing, &calls, &reads, &self.frame.there);
             !fails
         });
         fails
@@ -3733,18 +3944,8 @@ impl<'s, 't> Reader<'s, 't> {
     /// A binding no `try` block tests: one it reads, as a join reads what it chooses among.
     fn unmade(&mut self, name: &str) {
         for t in &mut self.frame.trying {
-            t.made.retain(|(n, _)| n != name);
+            t.made.retain(|n| n != name);
         }
-    }
-
-    /// The conditions the statement being read runs under, from guard `start` on; an `if (x !==
-    /// undefined)`'s, that `x` arrived.
-    fn cond_since(&self, start: usize) -> Option<Expr> {
-        conj(self.frame.guards[start..].iter().filter_map(|g| match g {
-            Guard::Branch(c) | Guard::Live(c) => Some(c.clone()),
-            Guard::After(x) => Some(has_value(x.clone())),
-            Guard::Arrived(_) => None,
-        }))
     }
 
     /// `throw new Error(message)` (§8): the `fail` leaf, reached where the throw is: no value, and
@@ -3806,6 +4007,15 @@ impl<'s, 't> Reader<'s, 't> {
             [a] if let Some(m) = a.as_expression() => self.expr(m),
             _ => fail(at, "new Error takes its message: throw new Error(\"…\")"),
         }
+    }
+
+    /// Whether `if (x !== undefined) { … }` is read as the tie (`after x`, [`Self::after_block`]):
+    /// written `!=`, which only the tie reads; or with no else, not inside another tie, and with
+    /// no return in it, the ones the tie took before `x !== undefined` was a value. Any other is
+    /// an `if` like any, on whether `x` arrived (stage 3, step 2).
+    fn ties(&self, f: &js::IfStatement) -> bool {
+        let loose = matches!(self.unwrap(&f.test), js::Expression::BinaryExpression(b) if b.operator == js::BinaryOperator::Inequality);
+        loose || (f.alternate.is_none() && self.after_guard().is_none() && !returns_in(statements_of(&f.consequent)))
     }
 
     /// `x !== undefined`, as an `if` tests it to wait for `x` (§5): `x`.
@@ -3974,6 +4184,9 @@ impl<'s, 't> Reader<'s, 't> {
         let subject = self.expr(&w.discriminant)?;
         self.flush_updates(stmts, stmts.len(), start)?;
         let subject = self.hide(subject, "subject", stmts);
+        if let ExprKind::Name(n) = &subject.kind {
+            self.frame.subjects.insert(n.clone());
+        }
         let mut cases: Vec<Case> = Vec::new();
         let (mut patterns, mut default) = (Vec::new(), false);
         for (i, c) in w.cases.iter().enumerate() {
@@ -4077,13 +4290,15 @@ impl<'s, 't> Reader<'s, 't> {
         self.push_exit(ExitKind::One(answer), at)
     }
 
-    /// In a `try`, a read in the answer of the return just read, where its failure isn't the
-    /// answer's arriving (`return { got: inbox[n] ?? "none" }`: nothing found is a value): bound
-    /// where the return is, under its conditions, and tested by its own failure, as a binding's
-    /// reads are (`go_on_if_arrived`), so the catch runs where it failed, as JavaScript's does
-    /// (S2 step 4). Unbound, the block's steps held no read and it was refused as one where
-    /// nothing can fail.
-    fn bind_answer_reads(&mut self, stmts: &mut Vec<Stmt>) {
+    /// In a `try`, each part of the answer of the return just read that holds a step that can
+    /// fail (`return JSON.parse(t)`, `return { got: inbox[n] ?? "none" }`, a field of a
+    /// function's `return { a, b }`): bound where the return is, under its conditions, so that
+    /// its steps are the block's, made where the return is reached, and the block's catch runs
+    /// where one of them failed (`caught`), as JavaScript's does. Left in the answer, its steps
+    /// were made where the handler answers, past the block's test, which read none of them, and
+    /// a block whose only step that can fail is in its return was refused as one where nothing
+    /// can fail.
+    fn bind_answer_steps(&mut self, stmts: &mut Vec<Stmt>) {
         if self.frame.trying.is_empty() {
             return;
         }
@@ -4091,35 +4306,52 @@ impl<'s, 't> Reader<'s, 't> {
         let mut parts: Vec<&mut Expr> = Vec::new();
         match &mut exit.kind {
             ExitKind::One(Answer::Response(r)) => {
+                // An absent body a `?? status(…)` answers is no failure, nor read as one.
                 if r.missing.is_none() {
                     parts.extend(r.body.as_mut());
                 }
                 parts.extend(r.status.as_mut());
                 parts.extend(r.headers.as_mut());
             }
+            ExitKind::One(Answer::Value { value, fields: Some(fields), .. }) => {
+                // Each field bound once, read by the value and the output alike.
+                let mut named = Vec::new();
+                for (_, v, _) in fields.iter_mut() {
+                    if let Some(old) = self.bind_answer_part(v, stmts) {
+                        named.push((old, v.clone()));
+                    }
+                }
+                walk(value, &mut |e| {
+                    if let Some((_, n)) = named.iter().find(|(old, _)| old == e) {
+                        *e = n.clone();
+                        return false;
+                    }
+                    true
+                });
+            }
             ExitKind::One(Answer::Value { value, fields: None, .. }) => parts.push(value),
             _ => {}
         }
         for part in parts {
-            if matches!(part.kind, ExprKind::Name(_)) || !self.holds_read(part) || self.fails_by_absence(part) {
-                continue;
-            }
-            let at = part.span;
-            let name = self.hidden_name("read");
-            self.note_call(&name, part, at);
-            let value = std::mem::replace(part, Expr { kind: ExprKind::Name(name.clone()), span: at });
-            stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name.clone(), span: at }, value }, span: at, after: None });
-            let failure = self.hide(Expr { kind: ExprKind::Caught { tried: at }, span: at }, "failure", stmts);
-            if let ExprKind::Name(n) = &failure.kind {
-                let n = n.clone();
-                self.unmade(&n);
-            }
-            let test = Expr { kind: ExprKind::Not(Box::new(has_value(failure))), span: at };
-            if let Some(t) = self.frame.trying.last_mut() {
-                t.reads.push((name, test));
-            }
+            self.bind_answer_part(part, stmts);
         }
         self.frame.exits.push(exit);
+    }
+
+    /// [`Self::bind_answer_steps`]' binding of one part, where a step in it can fail: the part
+    /// as it was, the name in its place.
+    fn bind_answer_part(&mut self, part: &mut Expr, stmts: &mut Vec<Stmt>) -> Option<Expr> {
+        if matches!(part.kind, ExprKind::Name(_)) || !self.fallible(part) {
+            return None;
+        }
+        let at = part.span;
+        let name = self.hidden_name("answer");
+        // No line below waits for it: the return ends the lines it is among.
+        self.unmade(&name);
+        self.note_call(&name, part, at);
+        let value = std::mem::replace(part, Expr { kind: ExprKind::Name(name.clone()), span: at });
+        stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name, span: at }, value: value.clone() }, span: at, after: None });
+        Some(value)
     }
 
     fn bare_exit(&mut self, block: Block, at: Span) -> R<()> {
@@ -4140,11 +4372,6 @@ impl<'s, 't> Reader<'s, 't> {
             return fail(span, "a return inside if (x !== undefined) comes in a later slice: return after it, with ?? for when x has no value");
         }
         let cond = conj(self.frame.guards.iter().filter_map(|g| if let Guard::Branch(c) = g { Some(c.clone()) } else { None }));
-        if let Some(t) = self.frame.trying.last() {
-            let tried = self.cond_since(t.guards);
-            let at = self.frame.exits.len();
-            self.frame.trying.last_mut().expect("there is one").exits.push((at, tried));
-        }
         self.frame.exits.push(Exit { cond, kind, span });
         Ok(())
     }
@@ -4320,7 +4547,15 @@ impl<'s, 't> Reader<'s, 't> {
                 None => (Some(text_expr("", span)), Some(number("404")), None),
                 Some(r) if r.body.is_none() && may_be_absent && status_text(&r.status).as_deref() == Some(missing.as_str()) => (None, None, None),
                 Some(r) if r.body.is_none() => (Some(text_expr("", r.span)), r.status, None),
-                Some(r) => (r.body, Some(r.status.unwrap_or_else(|| number("200"))), r.headers),
+                // The 200 of an answer that writes no status is written where that answer is, as
+                // its body is. Written over the whole choice, a switch's case not reached (one
+                // below the case taken, never tested, as in JavaScript) left the choice's text
+                // from its pattern to the switch's end under a step that didn't run, and the
+                // editor dimmed the `case` words below it and the closing brace with it.
+                Some(r) => {
+                    let at = r.span;
+                    (r.body, Some(r.status.unwrap_or_else(|| Expr { span: at, ..number("200") })), r.headers)
+                }
             };
             bodies.push(body);
             statuses.push(status);
@@ -4330,7 +4565,9 @@ impl<'s, 't> Reader<'s, 't> {
         let status = if statuses.iter().flatten().all(|s| same(s, &first)) {
             Some(first).filter(|s| status_text(&Some(s.clone())).as_deref() != Some("200"))
         } else {
-            let mut picks: Vec<Option<Expr>> = statuses.into_iter().map(|s| Some(s.unwrap_or_else(|| first.clone()))).collect();
+            // A side that doesn't answer (its body absent, so 404) takes the first status as a
+            // filler, written over the choice, not over the answer it was copied from.
+            let mut picks: Vec<Option<Expr>> = statuses.into_iter().map(|s| Some(s.unwrap_or_else(|| Expr { span, ..first.clone() }))).collect();
             let els = picks.pop().expect("an else");
             choose(choice, picks, els, None, span)
         };
@@ -4353,28 +4590,22 @@ impl<'s, 't> Reader<'s, 't> {
         if self.answers_with(e).is_some() {
             return fail(span, "status(…) and respond(…) are a route's answer: return them");
         }
-        let literal = matches!(self.unwrap(&l.right), js::Expression::StringLiteral(_) | js::Expression::NumericLiteral(_) | js::Expression::TemplateLiteral(_) | js::Expression::ObjectExpression(_) | js::Expression::ArrayExpression(_));
-        if l.operator != js::LogicalOperator::Coalesce && literal {
-            return fail(span, format!("{} takes booleans: a value for where one is absent is ??, x ?? \"none\"", l.operator.as_str()));
-        }
         let op = match l.operator {
             js::LogicalOperator::Or => BinOp::Or,
             js::LogicalOperator::And => BinOp::And,
             js::LogicalOperator::Coalesce => BinOp::Coalesce,
         };
         let lhs = operand(self, &l.left)?;
-        // The right is read where the left lets it run: `&&` where the left holds, `||` where it
-        // has a value and doesn't hold (a left with no value makes the whole nothing, the right
-        // not run, §6.4: Holon's reading, where JavaScript runs the right), `??` where it has no
-        // value. As a value and not a condition, `&&` and `||` take Booleans: the right runs where
-        // the left is `true` (`&&`) or `false` (`||`), and a left of another kind makes the whole
-        // nothing, where JavaScript reads it as truthy or not.
-        let boolean = |b: bool| Expr { kind: ExprKind::Binary { op: BinOp::Eq, lhs: Box::new(lhs.clone()), rhs: Box::new(Expr { kind: ExprKind::Bool(b), span: lhs.span }) }, span: lhs.span };
+        // The right is read where the left lets it run, as JavaScript runs it (stage 3, the owner
+        // 2026-12-22: "As JavaScript"): `&&` where the left counts as true, `||` where it counts as
+        // false, and a left with no value counts as false, as `undefined` does; `??` where it has
+        // no value. As a value the left is any kind, read as `Boolean(x)` reads it (`Truthy`); as
+        // a condition it is read so already.
+        let truth = if as_value { Expr { kind: ExprKind::Truthy(Box::new(lhs.clone())), span: lhs.span } } else { lhs.clone() };
         let runs = match op {
-            BinOp::And if as_value => boolean(true),
-            BinOp::Or if as_value => boolean(false),
-            BinOp::And => lhs.clone(),
-            BinOp::Or => no_case(&lhs),
+            BinOp::And => truth,
+            BinOp::Or if sure(&truth) => no_case(&truth),
+            BinOp::Or => otherwise(&truth),
             _ => Expr { kind: ExprKind::Not(Box::new(has_value(lhs.clone()))), span: lhs.span },
         };
         let rhs = self.arm(runs, |me| me.unsure(MAY_NOT_RUN, |s| operand(s, &l.right)))?;
@@ -4541,6 +4772,7 @@ impl<'s, 't> Reader<'s, 't> {
         body: impl FnOnce(&mut Self, &mut Vec<Stmt>) -> R<Vec<String>>,
     ) -> R<HolonDef> {
         let saved = std::mem::take(&mut self.frame);
+        self.frame.there.flows = self.call_nouns().into_iter().collect();
         self.frame.function = true;
         self.frame.entry = Some(Atom::Entered(name.to_string()));
         self.frame.sites = self.sites.len();
@@ -4592,7 +4824,7 @@ impl<'s, 't> Reader<'s, 't> {
                 let plain = self.local_name(&ts);
                 if n != plain {
                     self.free(&plain, stmts);
-                    rename(stmts, &n, &plain);
+                    self.rename(stmts, &n, &plain);
                 }
                 return Ok(vec![plain]);
             }
@@ -4621,7 +4853,7 @@ impl<'s, 't> Reader<'s, 't> {
         for (i, key) in fields.iter().map(|(key, ..)| key.clone()).collect::<Vec<_>>().into_iter().enumerate() {
             if !bound_here[i] && self.is_binding(&key, stmts) {
                 let other = self.hidden_name(&key);
-                rename(stmts, &key, &other);
+                self.rename(stmts, &key, &other);
                 for (_, value, _) in &mut fields {
                     rename_expr(value, &key, &other);
                 }
@@ -4641,7 +4873,7 @@ impl<'s, 't> Reader<'s, 't> {
     fn output(&mut self, name: &str, mut value: Expr, span: Span, stmts: &mut Vec<Stmt>) {
         if self.is_binding(name, stmts) {
             let other = self.hidden_name(name);
-            rename(stmts, name, &other);
+            self.rename(stmts, name, &other);
             rename_expr(&mut value, name, &other);
         }
         stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name.into(), span }, value }, span, after: None });
@@ -4651,7 +4883,22 @@ impl<'s, 't> Reader<'s, 't> {
     fn free(&mut self, name: &str, stmts: &mut [Stmt]) {
         if self.is_binding(name, stmts) {
             let other = self.hidden_name(name);
-            rename(stmts, name, &other);
+            self.rename(stmts, name, &other);
+        }
+    }
+
+    /// [`rename`], and the ties owed to bindings by name ([`Frame::guarded_calls`], given where
+    /// the body is settled): renamed after they were noted, a tie went to the binding that took
+    /// the name, so a `switch` case's `r = 1 / v`, renamed where `return r` takes `r` for the
+    /// value the cases join, was left untied and its tie put on the join (stage 3 step 6, a
+    /// calculation that can fail; a comparison's since step 5).
+    fn rename(&mut self, stmts: &mut [Stmt], from: &str, to: &str) {
+        rename(stmts, from, to);
+        for (name, trigger) in &mut self.frame.guarded_calls {
+            if name == from {
+                *name = to.to_string();
+            }
+            rename_expr(trigger, from, to);
         }
     }
 
@@ -4839,10 +5086,13 @@ impl<'s, 't> Reader<'s, 't> {
                 js::UnaryOperator::LogicalNot => ok(ExprKind::Not(Box::new(self.cond(&u.argument)?))),
                 js::UnaryOperator::UnaryNegation => match self.unwrap(&u.argument) {
                     js::Expression::NumericLiteral(n) => ok(ExprKind::Number { value: -n.value, text: holon_core::number_text(-n.value) }),
-                    // `x * -1`, exact at `-0` where `0 - x` isn't; in parentheses, one node.
+                    // Its own step, exact at `-0`, whose failure says what was written ("cannot
+                    // negate nothing"; stage 3, the owner 2026-12-22: "Use \"cannot negate\"").
+                    // (Until then `x * -1`, whose failure read "cannot multiply nothing and a
+                    // number" where no multiplication was written.)
                     _ => {
                         let x = self.expr(&u.argument)?;
-                        ok(ExprKind::Paren(Box::new(binary_at(BinOp::Mul, x, minus_one(span), span))))
+                        Ok(leaf("negate", &[], vec![x], span))
                     }
                 },
                 js::UnaryOperator::UnaryPlus => match self.unwrap(&u.argument) {
@@ -4860,7 +5110,7 @@ impl<'s, 't> Reader<'s, 't> {
                 // What JavaScript's would say, and "undefined" where nothing arrives.
                 js::UnaryOperator::Typeof => {
                     let x = self.expr(&u.argument)?;
-                    Ok(binary_at(BinOp::Coalesce, leaf("type_of", &[], vec![x], span), text_expr("undefined", span), span))
+                    Ok(binary_at(BinOp::Fallback, leaf("type_of", &[], vec![x], span), text_expr("undefined", span), span))
                 }
                 op => fail(span, format!("{} isn't an operator Holon has", op.as_str())),
             },
@@ -4869,6 +5119,23 @@ impl<'s, 't> Reader<'s, 't> {
                 if let Some((name, params)) = number_operator(b.operator) {
                     let (lhs, rhs) = (self.expr(&b.left)?, self.expr(&b.right)?);
                     return Ok(leaf(name, params, vec![lhs, rhs], span));
+                }
+                // `x === undefined`, `x !== undefined`: whether `x` arrived, a value wherever a
+                // test goes (stage 3, step 2). The loose `==` and `!=` aren't read so: JavaScript's
+                // `null == undefined` holds, and a null is a value here.
+                if matches!(b.operator, B::StrictEquality | B::StrictInequality) {
+                    let undefined = |e: &js::Expression| matches!(self.unwrap(e), js::Expression::Identifier(i) if i.name == "undefined" && self.lookup("undefined").is_none());
+                    let x = if undefined(&b.right) {
+                        Some(&b.left)
+                    } else if undefined(&b.left) {
+                        Some(&b.right)
+                    } else {
+                        None
+                    };
+                    if let Some(x) = x {
+                        let there = has_value(self.expr(x)?);
+                        return Ok(if b.operator == B::StrictInequality { there } else { Expr { kind: ExprKind::Not(Box::new(there)), span } });
+                    }
                 }
                 let op = match b.operator {
                     B::Equality | B::StrictEquality => BinOp::Eq,
@@ -5053,9 +5320,11 @@ impl<'s, 't> Reader<'s, 't> {
         let base = self.expr(&m.object)?;
         if prop == "length" {
             let method = self.name(prop, m.property.span);
-            return Ok(Expr { kind: ExprKind::TextOrList { subject: Box::new(base), method, args: vec![] }, span });
+            let call = Expr { kind: ExprKind::TextOrList { subject: Box::new(receiver_of(&base)), method: method.clone(), args: vec![] }, span };
+            let built = self.built_in_place(&m.object);
+            return Ok(called(base, method, m.optional, built, call, span));
         }
-        Ok(Expr { kind: ExprKind::Field { base: Box::new(base), name: self.name(prop, m.property.span) }, span })
+        Ok(Expr { kind: ExprKind::Field { base: Box::new(base), name: self.name(prop, m.property.span), optional: m.optional }, span })
     }
 
     fn computed_member(&mut self, m: &js::ComputedMemberExpression) -> R<Expr> {
@@ -5065,7 +5334,7 @@ impl<'s, 't> Reader<'s, 't> {
         }
         let base = self.expr(&m.object)?;
         let key = self.expr(&m.expression)?;
-        Ok(Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(key) }, span })
+        Ok(Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(key), optional: m.optional }, span })
     }
 
     fn call(&mut self, c: &js::CallExpression) -> R<Expr> {
@@ -5148,7 +5417,7 @@ impl<'s, 't> Reader<'s, 't> {
         let target = match flow {
             Some(flow) => {
                 let base = Expr { kind: ExprKind::Name(super::lower::call_noun(&flow)), span: at };
-                Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: action, span: at } }, span: at }
+                Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: action, span: at }, optional: false }, span: at }
             }
             None => Expr { kind: ExprKind::Name(action), span: at },
         };
@@ -5437,12 +5706,15 @@ impl<'s, 't> Reader<'s, 't> {
             return fail(span, moved(method, self.text(m.object.span())));
         }
         let changed = if IN_PLACE.contains(&method) { self.in_place(m, method)? } else { None };
-        let subject = self.expr(&m.object)?;
-        let read = self.value_method(c, method, method_name.span, subject, span)?;
+        // Read as JavaScript reads it: what it is called on, the method off it, then the call
+        // (stage 3 step 8).
+        let base = self.expr(&m.object)?;
+        let call = self.value_method(c, method, method_name.span, &base, receiver_of(&base), span)?;
         if let Some(name) = changed {
             self.frame.changed.insert(name, method.to_string());
         }
-        Ok(read)
+        let built = self.built_in_place(&m.object);
+        Ok(called(base, method_name, m.optional, built, call, span))
     }
 
     /// `xs.sort()`, `reverse()`, `fill(…)` or `copyWithin(…)` as a value (IN_PLACE): read as the
@@ -5475,15 +5747,16 @@ impl<'s, 't> Reader<'s, 't> {
         }
     }
 
-    /// A text's, a list's or a number's method, on `subject`: the leaf that does it, or the
+    /// A text's, a list's or a number's method, on `subject` (what it is called on as its call
+    /// reads it, [`ExprKind::Receiver`]; `seen` as it is written): the leaf that does it, or the
     /// composite lists.md gives for it.
-    fn value_method(&mut self, c: &js::CallExpression, method: &str, at: Span, subject: Expr, span: Span) -> R<Expr> {
+    fn value_method(&mut self, c: &js::CallExpression, method: &str, at: Span, seen: &Expr, subject: Expr, span: Span) -> R<Expr> {
         let call = |leaf: &str, args: Vec<Arg>| Ok(Expr { kind: ExprKind::Call { callee: Name { text: leaf.into(), span: at }, args }, span });
         let first = |subject: Expr| Arg { name: None, value: subject };
         let n = c.arguments.len();
         // Those that take a function.
         match (method, n) {
-            ("map", 1) => return self.mapped(subject, &c.arguments[0], "map", span),
+            ("map", 1) => return self.mapped(subject, seen, &c.arguments[0], "map", span),
             ("reduce" | "reduceRight", 2) => {
                 let f = self.function_arg(&c.arguments[0], method, 2)?;
                 let init = self.positional(&c.arguments[1..])?.remove(0);
@@ -5492,7 +5765,7 @@ impl<'s, 't> Reader<'s, 't> {
             }
             // The first item is the start: `tail(xs).reduce(f, head(xs))`.
             ("reduce", 1) => {
-                if !rereadable(&subject) {
+                if !rereadable(seen) {
                     return fail(span, "reduce without a start reads the list twice, its first item and the rest: name it first, const xs = …, or give the start, xs.reduce(f, start)");
                 }
                 let f = self.function_arg(&c.arguments[0], method, 2)?;
@@ -5565,7 +5838,7 @@ impl<'s, 't> Reader<'s, 't> {
                 if args.is_empty() {
                     return Ok(subject);
                 }
-                if matches!(subject.kind, ExprKind::Text(_) | ExprKind::Interpolated(_)) {
+                if matches!(seen.kind, ExprKind::Text(_) | ExprKind::Interpolated(_)) {
                     let mut parts = vec![subject];
                     parts.extend(args.into_iter().map(|a| joined(a.value)));
                     return Ok(leaf("concat", &[], parts, span));
@@ -5716,15 +5989,16 @@ impl<'s, 't> Reader<'s, 't> {
     /// `xs.map(f)`, and `Array.from(xs, f)`: `map`, with `(x, i) => …` read as
     /// `indices(xs).map((i) => …)`, `x` as `get(xs, i)` (lists.md, "Composites"). A function
     /// that answers what it is given is the list itself: `(x) => x` is `xs`, `(x, i) => i`
-    /// `indices(xs)`.
-    fn mapped(&mut self, list: Expr, a: &js::Argument, method: &str, span: Span) -> R<Expr> {
+    /// `indices(xs)`. `seen`: the list as written, which the function reads by index (a method's
+    /// `list` is what it is called on, read in its call, [`ExprKind::Receiver`]).
+    fn mapped(&mut self, list: Expr, seen: &Expr, a: &js::Argument, method: &str, span: Span) -> R<Expr> {
         let indexed = matches!(a.as_expression().map(|e| self.unwrap(e)), Some(js::Expression::ArrowFunctionExpression(f)) if f.params.items.len() == 2);
         if indexed {
-            if !rereadable(&list) {
+            if !rereadable(seen) {
                 return fail(span, format!("{method} with an index, (x, i) => …, reads the list by index: name it first, const xs = …, and map that"));
             }
-            let indices = leaf("indices", &[], vec![list.clone()], span);
-            let f = self.function_with(a, method, Hands::Indexed(list))?;
+            let indices = leaf("indices", &[], vec![list], span);
+            let f = self.function_with(a, method, Hands::Indexed(seen.clone()))?;
             if answers_its_parameter(&f.value) {
                 return Ok(indices);
             }
@@ -5740,6 +6014,16 @@ impl<'s, 't> Reader<'s, 't> {
     /// What spreading `e` gives as a list: `new Set(xs)` its items once each (`unique`),
     /// `xs.keys()` its indices, `xs.entries()` its pairs and `xs.values()` the list itself;
     /// anything else, itself.
+    /// Whether `e`, a method's object, is a list written in place (`[a, b]`, `[...xs]`):
+    /// JavaScript makes it before it reads the method off it, so the method's read can't fail
+    /// (stage 3 step 8; `[...xs]` is `xs` to the lowering, which can't tell). Of a missing `xs`,
+    /// `[...xs]` is missing, as a spread of one is (§6.3), and the method gives nothing. A
+    /// template isn't one: `` `${a}` `` of a missing `a` is nothing too, as `String(a)` is (the
+    /// printer writes `String(a)` as that template), and a method read off it is checked.
+    fn built_in_place(&self, e: &js::Expression) -> bool {
+        matches!(self.unwrap(e), js::Expression::ArrayExpression(_))
+    }
+
     fn spread_list(&mut self, e: &js::Expression) -> R<Expr> {
         let span = self.span(e.span());
         match self.unwrap(e) {
@@ -5758,12 +6042,16 @@ impl<'s, 't> Reader<'s, 't> {
                     && matches!(m.property.name.as_str(), "keys" | "entries" | "values")
                     && !self.is_global(&m.object) =>
             {
+                // A method of what it is called on, read off it first (stage 3 step 8).
                 let xs = self.expr(&m.object)?;
-                Ok(match m.property.name.as_str() {
-                    "keys" => leaf("indices", &[], vec![xs], span),
-                    "entries" => leaf("entries", &[], vec![xs], span),
-                    _ => xs,
-                })
+                let it = receiver_of(&xs);
+                let call = match m.property.name.as_str() {
+                    "keys" => leaf("indices", &[], vec![it], span),
+                    "entries" => leaf("entries", &[], vec![it], span),
+                    _ => it,
+                };
+                let built = self.built_in_place(&m.object);
+                Ok(called(xs, self.name(m.property.name.as_str(), m.property.span), m.optional, built, call, span))
             }
             _ => self.expr(e),
         }
@@ -5844,7 +6132,7 @@ impl<'s, 't> Reader<'s, 't> {
                 let xs = self.spread_list(source)?;
                 match f {
                     None => Ok(xs),
-                    Some(f) => self.mapped(xs, f, "Array.from", span),
+                    Some(f) => self.mapped(xs.clone(), &xs, f, "Array.from", span),
                 }
             }
             other => fail(at, format!("Array has isArray, of and from a flow can call, not \"{other}\"")),
@@ -7000,6 +7288,29 @@ fn tester(method: &str) -> Option<&'static str> {
     })
 }
 
+/// What a method is called on, in its call ([`ExprKind::Receiver`]), where `base` is written.
+fn receiver_of(base: &Expr) -> Expr {
+    Expr { kind: ExprKind::Receiver, span: base.span }
+}
+
+/// `base.method(…)`, `base?.method(…)` where `optional` (stage 3 step 8): `call` the leaves the
+/// method is, reading what it is called on as [`ExprKind::Receiver`]; `built` where `base` is
+/// written in place ([`Reader::built_in_place`]).
+fn called(base: Expr, method: Name, optional: bool, built: bool, call: Expr, span: Span) -> Expr {
+    Expr { kind: ExprKind::Called { base: Box::new(base), method, optional, built, call: Box::new(call) }, span }
+}
+
+/// Whether `x` reads what the method it is an argument of is called on ([`ExprKind::Receiver`]),
+/// outside a method of its own.
+fn reads_its_receiver(x: &Expr) -> bool {
+    let mut found = false;
+    walk(&mut x.clone(), &mut |y| {
+        found |= matches!(y.kind, ExprKind::Receiver);
+        !found && !matches!(y.kind, ExprKind::Called { .. })
+    });
+    found
+}
+
 /// Whether `e` can be read twice as written, giving the same: a name, or a field of one.
 fn rereadable(e: &Expr) -> bool {
     match &e.kind {
@@ -7037,19 +7348,48 @@ fn leaf(leaf: &str, params: &[(&str, &str)], args: Vec<Expr>, span: Span) -> Exp
 }
 
 /// The same, with arguments that may be named: a higher-order leaf's `fn`.
-/// Whether `e` holds a step that can fail (a parse): handed nothing, it fails, so where it isn't
-/// reached it must not be made.
-fn can_fail(e: &Expr) -> bool {
+/// Whether `e` holds a step that can fail (a parse; a read of a part, `a.b` or `a[k]`, stage 3
+/// step 4; a comparison, step 5; a calculation, step 6): handed nothing, it fails, so where it
+/// isn't reached it must not be made. A read off what is always there ([`There`]: `req.json`,
+/// `req.query.x`) can't, nor a `===` one side of which is written as a value
+/// ([`compares_to_nothing`]).
+fn can_fail(e: &Expr, there: &There) -> bool {
+    let fails = |leaf: &str| holon_core::given_nothing(leaf).is_some() || holon_core::is_arithmetic(leaf);
     let mut found = false;
     walk(&mut e.clone(), &mut |x| {
         found |= match &x.kind {
-            ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),
-            ExprKind::Call { callee, .. } => holon_core::given_nothing(super::lower::alias(&callee.text)).is_some(),
+            ExprKind::Leaf { leaf, .. } => fails(super::lower::alias(&leaf.text)),
+            ExprKind::Call { callee, .. } => fails(super::lower::alias(&callee.text)),
+            ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Called { .. } => there.may_fail(x),
+            ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => true,
+            ExprKind::Binary { .. } => compares_to_nothing(x),
             _ => false,
         };
         true
     });
     found
+}
+
+/// Whether `e` is a comparison that can fail where it is reached (stage 3, step 5: core's
+/// `COMPARISONS`): `<`, `<=`, `>`, `>=` always (a side missing, null or of a kind that doesn't
+/// compare), `===` and `!==` only where neither side is written as a value (`a === b`: both
+/// missing; `x === "admin"` never fails). The lowering places it by the step a side comes from,
+/// a `const` (lower.rs `strict_equals`), as a name bound to a literal is too: for that one this
+/// says "may fail" where nothing is placed to, which only keeps a binding, or a `try`, whose
+/// catch then never runs.
+fn compares_to_nothing(e: &Expr) -> bool {
+    fn written(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Number { .. } | ExprKind::Duration { .. } | ExprKind::Text(_) | ExprKind::Bool(_) => true,
+            ExprKind::Paren(x) => written(x),
+            _ => false,
+        }
+    }
+    match &e.kind {
+        ExprKind::Binary { op: BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, .. } => true,
+        ExprKind::Binary { op: BinOp::Eq | BinOp::Ne, lhs, rhs } => !written(lhs) && !written(rhs),
+        _ => false,
+    }
 }
 
 fn leaf_with(leaf: &str, params: &[(&str, &str)], args: Vec<Arg>, span: Span) -> Expr {
@@ -7213,15 +7553,6 @@ fn has_value(x: Expr) -> Expr {
     leaf("has_value", &[], vec![x], at)
 }
 
-/// Whether `x`, made under `cond`, arrived where `cond` holds (§8): read only there, so that a
-/// call in a branch not taken isn't made to test it.
-fn arrived(x: Expr, cond: Option<&Expr>) -> Expr {
-    match cond {
-        None => has_value(x),
-        Some(c) => binary(BinOp::Or, otherwise(c), has_value(when(x, c.clone()))),
-    }
-}
-
 /// Whether a value always arrives, or never fails where it doesn't: a literal, or `undefined`.
 fn never_fails(v: &Expr) -> bool {
     match &v.kind {
@@ -7231,12 +7562,13 @@ fn never_fails(v: &Expr) -> bool {
     }
 }
 
-/// Whether `x` is a Boolean as written: `true` or `false`, a `!`, a comparison, or `&&` and `||`,
-/// which take Booleans and give one.
+/// Whether `x` is a Boolean as written: `true` or `false`, a `!`, a comparison, or `&&` and `||`
+/// of those, which give the side that decides, as JavaScript's do.
 fn boolean_as_written(x: &Expr) -> bool {
     match &x.kind {
         ExprKind::Bool(_) | ExprKind::Not(_) | ExprKind::Truthy(_) => true,
-        ExprKind::Binary { op, .. } => matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or),
+        ExprKind::Binary { op: BinOp::And | BinOp::Or, lhs, rhs } => boolean_as_written(lhs) && boolean_as_written(rhs),
+        ExprKind::Binary { op, .. } => matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Same | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge),
         ExprKind::Paren(inner) => boolean_as_written(inner),
         _ => false,
     }
@@ -7250,7 +7582,7 @@ fn name_of(v: &Expr) -> String {
 /// `(c ?? false)`: `c` as an `if` reads it, false where it is absent.
 fn truthy(c: &Expr) -> Expr {
     let no = Expr { kind: ExprKind::Bool(false), span: c.span };
-    Expr { kind: ExprKind::Paren(Box::new(binary_at(BinOp::Coalesce, c.clone(), no, c.span))), span: c.span }
+    Expr { kind: ExprKind::Paren(Box::new(binary_at(BinOp::Fallback, c.clone(), no, c.span))), span: c.span }
 }
 
 /// `!(c ?? false)`: what holds where `c` doesn't, or has no value: where a `try`'s catch runs,
@@ -7275,7 +7607,7 @@ fn sure(c: &Expr) -> bool {
     match &c.kind {
         ExprKind::Bool(_) => true,
         ExprKind::Not(x) | ExprKind::Paren(x) => sure(x),
-        ExprKind::Binary { op: BinOp::Coalesce, rhs, .. } => matches!(rhs.kind, ExprKind::Bool(_)),
+        ExprKind::Binary { op: BinOp::Coalesce | BinOp::Fallback, rhs, .. } => matches!(rhs.kind, ExprKind::Bool(_)),
         // A try's test of a value it made: true or false, never nothing.
         ExprKind::Leaf { leaf, .. } => leaf.text == "has_value",
         ExprKind::Binary { op: BinOp::And | BinOp::Or, lhs, rhs } => sure(lhs) && sure(rhs),
@@ -7303,8 +7635,8 @@ fn ret_if(c: &Expr, a: &Ret, b: &Ret) -> Ret {
         (Ret::Never, Ret::Always) => Ret::When(no_case(c)),
         (Ret::When(x), Ret::Never) => Ret::When(binary(BinOp::And, c.clone(), x.clone())),
         (Ret::Never, Ret::When(y)) => Ret::When(binary(BinOp::And, no_case(c), y.clone())),
-        (Ret::Always, Ret::When(y)) => Ret::When(binary(BinOp::Or, c.clone(), y.clone())),
-        (Ret::When(x), Ret::Always) => Ret::When(binary(BinOp::Or, no_case(c), x.clone())),
+        (Ret::Always, Ret::When(y)) => Ret::When(either(c.clone(), y.clone())),
+        (Ret::When(x), Ret::Always) => Ret::When(either(no_case(c), x.clone())),
         (Ret::When(x), Ret::When(y)) => Ret::When(choose(&Choice::If(c.clone()), vec![Some(x.clone())], Some(y.clone()), None, c.span).expect("both sides have one")),
     }
 }
@@ -7376,6 +7708,46 @@ fn choose(choice: &Choice, arms: Vec<Option<Expr>>, els: Option<Expr>, prior: Op
     }
 }
 
+/// Whether `a` and `b` are written alike, wherever: the same names, literals and operators.
+fn alike(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Paren(x), _) => alike(x, b),
+        (_, ExprKind::Paren(y)) => alike(a, y),
+        (ExprKind::Binary { op: o1, lhs: l1, rhs: r1 }, ExprKind::Binary { op: o2, lhs: l2, rhs: r2 }) => o1 == o2 && alike(l1, l2) && alike(r1, r2),
+        (ExprKind::Not(x), ExprKind::Not(y)) => alike(x, y),
+        (ExprKind::Field { base: b1, name: n1, optional: o1 }, ExprKind::Field { base: b2, name: n2, optional: o2 }) => n1.text == n2.text && o1 == o2 && alike(b1, b2),
+        _ => same(a, b),
+    }
+}
+
+/// `value` written into the case of `e` (a `switch`'s join, `Match`) that reads `name` alone,
+/// where that case is taken exactly where `cond` holds: where the subject is one of the case's
+/// patterns, or none of them for the `default`. Whether it was. (Not an `if`'s join, which the
+/// printer writes as a ternary, a `try`'s among them: a `catch`'s value folded into its join's
+/// arm read back as another flow, dexpaprika's `response = { …, body: JSON.stringify(…) }`.)
+fn into_arm(e: &mut Expr, name: &str, cond: &Expr, value: &Expr) -> bool {
+    let named = |x: &Expr| matches!(&x.kind, ExprKind::Name(n) if n == name);
+    match &mut e.kind {
+        ExprKind::Match { subject, arms, els, .. } => {
+            let case = |patterns: &mut dyn Iterator<Item = &Expr>, at: Span| patterns.map(|p| binary_at(BinOp::Eq, (**subject).clone(), p.clone(), at)).reduce(|a, b| binary_at(BinOp::Or, a, b, at));
+            if let Some(arm) = arms.iter().position(|arm| named(&arm.value) && case(&mut arm.patterns.iter(), arm.value.span).is_some_and(|c| alike(&c, cond))) {
+                arms[arm].value = value.clone();
+                return true;
+            }
+            // The `default`: where the subject is none of the cases' patterns.
+            if let Some(b) = els
+                && named(b)
+                && case(&mut arms.iter().flat_map(|a| &a.patterns), b.span).is_some_and(|c| alike(&Expr { kind: ExprKind::Not(Box::new(c)), span: b.span }, cond))
+            {
+                **b = value.clone();
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
 /// Whether two values are one: the same literal or name, wherever written.
 fn same(a: &Expr, b: &Expr) -> bool {
     match (&a.kind, &b.kind) {
@@ -7398,8 +7770,8 @@ fn version(local: &Local) -> Option<Option<String>> {
 
 fn read_seg(base: Expr, seg: &Seg, at: Span) -> Expr {
     match seg {
-        Seg::Field(name, span) => Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: name.clone(), span: *span } }, span: at },
-        Seg::Key(k) => Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(k.clone()) }, span: at },
+        Seg::Field(name, span) => Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: name.clone(), span: *span }, optional: false }, span: at },
+        Seg::Key(k) => Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(k.clone()), optional: false }, span: at },
     }
 }
 
@@ -7454,6 +7826,27 @@ fn statements_of<'a, 'b>(s: &'a js::Statement<'b>) -> &'a [js::Statement<'b>] {
         js::Statement::BlockStatement(b) => &b.body[..],
         s => std::slice::from_ref(s),
     }
+}
+
+/// Whether `stmts` hold a `return`, in a block, a branch, a case, a loop or a `try` of theirs, not
+/// in a function written in them.
+fn returns_in(stmts: &[js::Statement]) -> bool {
+    stmts.iter().any(|s| match s {
+        js::Statement::ReturnStatement(_) => true,
+        js::Statement::BlockStatement(b) => returns_in(&b.body),
+        js::Statement::IfStatement(f) => returns_in(statements_of(&f.consequent)) || f.alternate.as_ref().is_some_and(|a| returns_in(statements_of(a))),
+        js::Statement::SwitchStatement(w) => w.cases.iter().any(|c| returns_in(&c.consequent)),
+        js::Statement::TryStatement(t) => {
+            returns_in(&t.block.body) || t.handler.as_ref().is_some_and(|h| returns_in(&h.body.body)) || t.finalizer.as_ref().is_some_and(|f| returns_in(&f.body))
+        }
+        js::Statement::ForStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::ForOfStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::ForInStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::WhileStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::DoWhileStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::LabeledStatement(l) => returns_in(statements_of(&l.body)),
+        _ => false,
+    })
 }
 
 /// Whether `s` is `if (test) return value`, or `return` alone, with no else: the one shape a
@@ -7583,8 +7976,12 @@ fn walk(e: &mut Expr, f: &mut dyn FnMut(&mut Expr) -> bool) {
                 walk(&mut a.value, f);
             }
         }
+        ExprKind::Called { base, call, .. } => {
+            walk(base, f);
+            walk(call, f);
+        }
         ExprKind::Field { base, .. } => walk(base, f),
-        ExprKind::Index { base, key } => {
+        ExprKind::Index { base, key, .. } => {
             walk(base, f);
             walk(key, f);
         }
@@ -7648,8 +8045,9 @@ fn nests_past(e: &Expr, levels: usize) -> bool {
         ExprKind::Interpolated(parts) => parts.iter().any(|p| matches!(p, Part::Expr(x) if past(x))),
         ExprKind::Call { args, .. } | ExprKind::Method { args, .. } | ExprKind::Leaf { args, .. } => args.iter().any(|a| past(&a.value)),
         ExprKind::TextOrList { subject, args, .. } => past(subject) || args.iter().any(|a| past(&a.value)),
+        ExprKind::Called { base, call, .. } => past(base) || past(call),
         ExprKind::Field { base: x, .. } | ExprKind::Not(x) | ExprKind::Truthy(x) | ExprKind::Paren(x) | ExprKind::Lambda { body: x, .. } => past(x),
-        ExprKind::Index { base: a, key: b } | ExprKind::Binary { lhs: a, rhs: b, .. } => past(a) || past(b),
+        ExprKind::Index { base: a, key: b, .. } | ExprKind::Binary { lhs: a, rhs: b, .. } => past(a) || past(b),
         ExprKind::Record { spread, fields } => spread.as_deref().is_some_and(past) || fields.iter().any(|(_, v)| past(v)),
         ExprKind::List(items) => items.iter().any(past),
         ExprKind::If { cond, then, els } => past(cond) || past(then) || els.as_deref().is_some_and(past),
@@ -7668,6 +8066,17 @@ fn writes_method(kind: &str, m: &str) -> bool {
 /// Whether `x` is a read of the host's (core's `READS`): an item of a declared collection or a
 /// file of a folder by name (`notes[k]`), or a method of one, or of a database, that reads
 /// (`notes.list(…)`, `inbox.lines(…)`, `shop.one(…)`). `nouns`: the declared names, by kind.
+/// Whether `e` reads a part with a plain `.` or `[…]` (not in a function written in it): a read
+/// that fails where what it reads is missing (stage 3 step 4).
+fn reads_a_part(e: &Expr) -> bool {
+    let mut found = false;
+    walk(&mut e.clone(), &mut |x| {
+        found |= matches!(x.kind, ExprKind::Field { optional: false, .. } | ExprKind::Index { optional: false, .. } | ExprKind::Called { optional: false, built: false, .. });
+        !found && !matches!(x.kind, ExprKind::Lambda { .. })
+    });
+    found
+}
+
 fn reads_here(x: &Expr, nouns: &HashMap<String, &'static str>) -> bool {
     match &x.kind {
         ExprKind::Index { base, .. } => matches!(&base.kind, ExprKind::Name(n) if matches!(nouns.get(n), Some(&("collection" | "folder")))),
@@ -7679,11 +8088,16 @@ fn reads_here(x: &Expr, nouns: &HashMap<String, &'static str>) -> bool {
     }
 }
 
-/// Whether `x` is a step that can fail: a read of the host's ([`reads_here`], S2 step 4), a leaf that can (core's `FAILS_WHEN_REACHED`, a throw's
-/// `fail` among them), a call of a function of the flow's with one in it (`failing`; one not
-/// read yet may), or another flow's action awaited (`calls`, the nouns its imports are called
-/// by: core's `CALL_FAILS`, S2 2f).
-fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String, bool>, calls: &HashSet<String>, reads: &HashMap<String, &'static str>) -> bool {
+/// Whether `x` is a step that can fail: a read of the host's ([`reads_here`], S2 step 4), a read
+/// of a part written with a plain `.` or `[]` (stage 3 step 4), a leaf that can (core's
+/// `fails_with`: `FAILS_WHEN_REACHED`, a throw's `fail` among them, and a read of a part written
+/// as its leaf, `get(xs, i)`, but with `missing: "nothing"`), a call of a function of the flow's
+/// with one in it (`failing`; one not read yet may), a `js()` function's (R199: it fails where its
+/// body throws), another flow's action awaited (`calls`, the nouns its imports are called by:
+/// core's `CALL_FAILS`, S2 2f), or a request (core's `call_failure`). Every step lower.rs places
+/// with a failure (`caught`) is one, so a `try` around one is never refused as one where nothing
+/// can fail (stage 3 step 4c).
+fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String, bool>, calls: &HashSet<String>, reads: &HashMap<String, &'static str>, there: &There) -> bool {
     // A list's method whose function can fail gives that failure on (core's `Did`, S2 3): a
     // function written in place with a step that can fail in it, or one of the flow's by name.
     let function_fails = |a: &Arg| match &a.value.kind {
@@ -7691,7 +8105,7 @@ fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String
             let mut body = (**body).clone();
             let mut found = false;
             walk(&mut body, &mut |y| {
-                found |= can_fail_here(y, defs, failing, calls, reads);
+                found |= can_fail_here(y, defs, failing, calls, reads, there);
                 !found
             });
             found
@@ -7708,65 +8122,28 @@ fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String
     }
     match &x.kind {
         _ if reads_here(x, reads) => true,
+        // A read of a part, `a.b` or `a[k]`, fails off a value that is missing or null (stage 3
+        // step 4), as a method's read of what it is called on does (`a.m()`, step 8); `a?.b`
+        // never does, nor one off what is always there ([`There`]).
+        ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Called { .. } => there.may_fail(x),
+        // A calculation (step 6) or a comparison (step 5) that can't be made.
+        ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => true,
+        ExprKind::Binary { .. } => compares_to_nothing(x),
         ExprKind::Method { receiver, .. } if calls.contains(&receiver.text) => holon_core::fails_once_run("flow_call"),
-        ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),
-        ExprKind::Call { callee, .. } => {
-            holon_core::given_nothing(super::lower::alias(&callee.text)).is_some() || (matches!(defs.get(&callee.text), Some(Def::Holon { .. })) && failing.get(&callee.text).copied().unwrap_or(true))
+        // A request to a host fails where it got no answer, as JavaScript's `fetch` rejects
+        // (core's `call_failure`): in a `try` its catch runs there, on its own line too (the
+        // owner, 2026-11-25: "Yes, run the catch"; stage 3 step 4c).
+        ExprKind::Method { receiver, .. } if receiver.text == "http" => true,
+        ExprKind::Leaf { leaf, params, .. } => {
+            let missing = params.iter().find(|(k, _)| k == "missing").map(|(_, v)| v.as_str());
+            holon_core::fails_with(super::lower::alias(&leaf.text), missing, false)
         }
+        ExprKind::Call { callee, .. } => match defs.get(&callee.text) {
+            Some(Def::Holon { .. }) => failing.get(&callee.text).copied().unwrap_or(true),
+            Some(Def::Js) => true,
+            None => holon_core::fails_with(super::lower::alias(&callee.text), None, false),
+        },
         _ => false,
-    }
-}
-
-/// The steps that can fail (`fails`) in `e` whose failure makes `e` nothing: `e` itself, or one
-/// reached only through what is nothing when given nothing: a parenthesis, either branch of a
-/// choice (`c ? x : y` is nothing where the branch taken is), a record's field (`with_field`), a
-/// field read, the inputs of a leaf that gives nothing when an input gives nothing (core
-/// `absence::runs_without_an_input`; of a higher-order one, its list). Anything else (`typeof`,
-/// `??`, a function's argument) may make a value of nothing, so a failure under it is not said
-/// by `e`. `leaf`: the catalog's leaf a call of that name places (none for a function's).
-fn said_in(e: &Expr, fails: &dyn Fn(&Expr) -> bool, leaf: &dyn Fn(&str) -> Option<&'static str>, said: &mut HashSet<*const Expr>) {
-    // A step's value is nothing where it failed; a function's may not be (`return 1` below a
-    // line that failed), so its failure is said by nothing but itself.
-    // Another flow's action awaited (S2 2f) gives nothing where it failed, as a leaf does.
-    let step = match &e.kind {
-        ExprKind::Leaf { .. } | ExprKind::Method { .. } => true,
-        ExprKind::Call { callee, .. } => leaf(&callee.text).is_some(),
-        _ => false,
-    };
-    if fails(e) && step {
-        said.insert(e as *const Expr);
-    }
-    let mut on = |x: &Expr| said_in(x, fails, leaf, said);
-    match &e.kind {
-        ExprKind::Paren(x) | ExprKind::Field { base: x, .. } => on(x),
-        ExprKind::If { then, els, .. } => {
-            on(then);
-            if let Some(x) = els {
-                on(x);
-            }
-        }
-        ExprKind::Record { spread, fields } => {
-            if let Some(s) = spread {
-                on(s);
-            }
-            for (_, v) in fields {
-                on(v);
-            }
-        }
-        ExprKind::Leaf { leaf: name, args, .. } | ExprKind::Call { callee: name, args } => {
-            let Some(name) = leaf(&name.text) else { return };
-            let strict = if !holon_core::absence::runs_without_an_input(name) {
-                args.len()
-            } else if holon_core::PASSES_EXTRA.contains(&name) {
-                1
-            } else {
-                0
-            };
-            for a in args.iter().take(strict) {
-                on(&a.value);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -7786,6 +8163,20 @@ fn uses(stmts: &mut [Stmt], name: &str) -> usize {
         true
     });
     n
+}
+
+/// Whether a statement's `after` (what ties its call) reads `name`.
+fn in_after(stmts: &[Stmt], name: &str) -> bool {
+    let mut found = false;
+    for s in stmts {
+        if let Some(a) = &s.after {
+            walk(&mut a.clone(), &mut |e| {
+                found |= matches!(&e.kind, ExprKind::Name(x) if x == name);
+                !found
+            });
+        }
+    }
+    found
 }
 
 /// Whether a `try`'s test reads `name`: `has_value(name)`.
@@ -7991,13 +8382,16 @@ mod tests {
             (
                 "guarded write",
                 "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nflow(\"w\", { deployment: { port: 8000 } })\nroute.post(\"/n\", (req) => {\n  if (req.json.keep) notes[req.json.id] = req.json.text\n  return \"ok\"\n})\n",
-                r#"import { flow, route } from "holon"
+                // The test read first, and the key and the value only where it holds: each read
+                // there can fail (stage 3 step 4), and JavaScript reads them in that order.
+                r#"import { flow, is_truthy, route } from "holon"
 import notes from "collection:notes"
 
 flow("w", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
-  notes[req.json.id] = req.json.keep ? req.json.text : undefined
+  const keep = is_truthy(req.json.keep)
+  notes[keep ? req.json.id : undefined] = keep ? req.json.text : undefined
   return "ok"
 })
 "#,
@@ -8054,14 +8448,14 @@ every("1m", () => {
             (
                 "defaults and constants",
                 "import { flow, route } from \"holon\"\nflow(\"d\", { deployment: { port: 8000 } })\nconst limit = 50\nroute.get(\"/d\", ({ query }) => {\n  const { after = \"\", by } = query\n  return { after, by, limit }\n})\n",
-                r#"import { flow, route } from "holon"
+                r#"import { default as default_, flow, route } from "holon"
 
 flow("d", { deployment: { port: 8000 } })
 
 const limit = 50
 
 route.get("/d", (req) => {
-  const after = req.query.after ?? ""
+  const after = default_(req.query.after, { value: "", type: "Text" })
   const by = req.query.by
   return { after, by, limit }
 })
@@ -8146,10 +8540,10 @@ flow("f", { deployment: { port: 8000 } })
 
 route.post("/fee", (req) => {
   const fee = 0
+  const cond_1 = is_truthy(req.json.express)
   const fee_2 = 5
   const fee_3 = 2
-  const fee_4 = req.json.amount > 100 ? fee_3 : fee
-  const cond_1 = is_truthy(req.json.express)
+  const fee_4 = (!cond_1 ? req.json.amount > 100 : undefined) ? fee_3 : fee
   const fee_5 = cond_1 ? fee_2 : !cond_1 ? fee_4 : fee
   return { fee: fee_5 }
 })
@@ -8512,20 +8906,41 @@ route.post("/n", (req) => {
   return status(201, "kept")
 })
 "#,
-                r#"import { flow, has_value, route, status } from "holon"
+                // The block succeeds where none of its steps failed (stage 3 step 4c): the
+                // parse, and `note.id` (a body of `null`, stage 3 step 4), each failure named in a
+                // catch of its own. The read is made where the parse didn't fail, the write where
+                // the first failure so far is none, and the answer chosen by the first failure
+                // (one that finds nothing, a note with no `id`, is no failure).
+                r#"import { coalesce, flow, has_value, route, status } from "holon"
 import notes from "collection:notes"
 
 flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   let note
+  let failure
   try {
     note = JSON.parse(req.body)
-  } catch {}
-  const tried_1 = note.id
-  notes[tried_1] = has_value(note) ? note : undefined
-  const ok_1 = has_value(note) && has_value(tried_1)
-  return status(!(ok_1 ?? false) ? 400 : 201, !(ok_1 ?? false) ? "not a note" : "kept")
+  } catch (e) {
+    failure = e
+  }
+  const parsed = !has_value(failure)
+  const guard = !has_value(failure) ? true : undefined
+  const guard_2 = (parsed ? parsed : undefined) ? guard : undefined
+  let id
+  let failure_2
+  if (guard_2 !== undefined) {
+    try {
+      id = note.id
+    } catch (e) {
+      failure_2 = e
+    }
+  }
+  notes[guard ? (parsed ? id : undefined) : undefined] = !has_value(coalesce(failure, failure_2))
+    ? note
+    : undefined
+  const ok = !has_value(coalesce(failure, failure_2))
+  return status(!(ok ?? false) ? 400 : 201, !(ok ?? false) ? "not a note" : "kept")
 })
 "#,
             ),
@@ -8594,12 +9009,10 @@ route.post("/n", (req) => order(req.json))
             ("route.post(\"/\", (req) => {\n  if (req.json.a) {\n    break\n  }\n  return 1\n})\n", "7:5: break ends a case, last in it"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  const ys = xs\n  ys.push(2)\n  return ys\n})\n", "8:3: \"ys\" is held elsewhere too (by another name, a record or a write), which a change in place would change behind it: copy it first, const copy = [...ys] or { ...ys }"),
             ("route.post(\"/\", (req) => {\n  let a = 1;\n  [notes[req.json.id]] = [a]\n  return a\n})\n", "7:4: a pattern that writes is refused: bind the name, then write it"),
-            ("route.get(\"/\", (req) => req.query.name || \"anon\")\n", "5:25: || takes booleans: a value for where one is absent is ??, x ?? \"none\""),
             ("route.post(\"/\", (req) => {\n  notes[req.json.id] = req.json\n  return notes[req.json.id]\n})\n", "7:10: notes is read after this run writes to it, and a write is made when the run ends: use the value written"),
             ("route.post(\"/\", (req) => {\n  return 1\n  notes[req.json.id] = 2\n})\n", "7:3: nothing after a return runs: remove it"),
             ("route.post(\"/\", (req) => {\n  const n = 1\n  n = 2\n  return n\n})\n", "7:3: \"n\" is a const: declare it with let to give it a new value"),
             ("route.post(\"/\", (req) => {\n  req = 2\n  return 1\n})\n", "6:3: \"req\" is a parameter, which stays what it was passed: give the new value a name of its own"),
-            ("route.post(\"/\", (req) => {\n  if (req.json.a !== undefined) {\n    return 1\n  }\n  return 2\n})\n", "7:12: a return inside if (x !== undefined) comes in a later slice: return after it, with ?? for when x has no value"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  xs.sort()\n  return xs\n})\n", "7:3: sort changes the list in place, which a flow's list doesn't: write the new list, xs = xs.toSorted()"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  xs.fill(0)\n  return xs\n})\n", "7:3: fill changes the list in place, which a flow's list doesn't: write the new list, xs = [...xs].fill(…)"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  xs.pop()\n  return xs\n})\n", "7:3: pop changes the list in place, which a flow's list doesn't: its last item is xs.at(-1), the rest xs.slice(0, -1)"),

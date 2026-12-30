@@ -10,9 +10,10 @@ import { follow, format, type Route } from "./routes";
 import { replayVersion, type Replayed, type RunReplayed } from "./server";
 
 /** "20 replayed · 17 same · 3 differ · 1 can't tell", leaving out what is none; and the oldest
- * runs a replay didn't reach before its time ran out (the server's, verify/replay.rs). */
-export function replaySummary(r: Replayed): string {
-  if (r.replayed === 0 && r.not_reached === 0) return "no runs to replay yet";
+ * runs a replay didn't reach before its time ran out (the server's, verify/replay.rs). With none,
+ * that the flow `slug` has none yet, as `holon replay` says it (replaycmd.rs). */
+export function replaySummary(r: Replayed, slug: string): string {
+  if (r.replayed === 0 && r.not_reached === 0) return `"${slug}" has no runs yet to replay the new version on.`;
   const parts = r.replayed > 0 ? [`${r.replayed} replayed`, `${r.same} same`] : [];
   if (r.differ > 0) parts.push(`${r.differ} differ${r.differ === 1 ? "s" : ""}`);
   if (r.cant_tell > 0) parts.push(`${r.cant_tell} can't tell`);
@@ -51,13 +52,13 @@ export function ReplayRuns({ slug, unit, navigate }: { slug: string; unit: strin
     <div className="hl-review-page__card hl-replay" role="group" aria-label="on recent runs">
       <h2>On recent runs</h2>
       {error ? (
-        <p className="hl-flow__note">It can't be replayed: {error}</p>
+        <p className="hl-flow__note">The new version cannot be replayed: {error}</p>
       ) : !replayed ? (
         <p className="hl-flow__note">replaying…</p>
       ) : (
         <>
           <p className="hl-replay__summary" aria-label="replay summary">
-            {replaySummary(replayed)}
+            {replaySummary(replayed, slug)}
           </p>
           {told.length > 0 && (
             <ul className="hl-replay__runs">
@@ -79,7 +80,7 @@ export function ReplayRuns({ slug, unit, navigate }: { slug: string; unit: strin
           )}
           {replayed.replayed > 0 && (
             <p className="hl-flow__note">
-              Its last {replayed.replayed === 1 ? "run" : `${replayed.replayed} runs`}, run again offline with this version: each request it sends is answered as that run was, and nothing is sent or changed.
+              The new version, replayed on "{slug}"'s last {replayed.replayed === 1 ? "run" : `${replayed.replayed} runs`}, offline: each request it sends and each read it makes is answered as it was for the run, and nothing is sent or written.
             </p>
           )}
         </>

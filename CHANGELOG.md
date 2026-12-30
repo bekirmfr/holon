@@ -2,6 +2,73 @@
 
 ## Unreleased
 
+- **A flow does what the same JavaScript does with a missing value, and fails where JavaScript
+  throws.** This changes what existing flows answer. Reading a field of nothing or of `null` now
+  fails, as JavaScript throws a `TypeError`. For example, `req.json.customer.name` with no
+  customer used to give nothing, and the route answered 404; now it answers 500 with `cannot read
+  "name" of nothing`, and a `try` around the read catches it. Where a value may be missing, write
+  `req.json.customer?.name`: `?.` gives nothing there, and `?? "guest"` answers in its place. A
+  JSON `null` now counts as missing for `??` and `?.`, as in JavaScript. The same holds for a
+  method called on nothing (`cannot read "toUpperCase" of nothing`), a comparison that can't be
+  made (`"21" >= 18`: `cannot compare a text with a number`) and a calculation that can't be made
+  (`price * qty` with no `qty`, or a division by zero). `a === b` is `false` where only one side
+  is there, and fails where neither is, so two missing values never count as equal; `x ===
+  undefined` asks whether `x` is there. `a || b` and `a && b` give the side that decides, as
+  JavaScript's do, so `name || "anonymous"` works. In a list's function, a failure names its item
+  (`cannot compare a text with a number, at the 3rd item`), and an item that gives nothing no
+  longer stops the items after it. A run stopped at one of its limits tells whoever ran it which,
+  `the run took more than 2000 steps in one round (max_steps)`, where it said "the handler produced
+  no response". Its record says where it stopped, and `holon verify` stops it there again and
+  checks it as one that finished, where it reported it as not run again to its end (exit 3), so
+  such a run checks the same whichever Holon reads it. So does a run that waited too long for a
+  key another run held, and one whose mails or queue messages went past what a run may send: its
+  record says which limit, and nothing it did went out. Past a limit its deployment sets (its
+  packs, how many files it touches, what it writes to them), `holon verify` says it failed to
+  check that number. If a later part of a run says it received something other than its earlier
+  part recorded, its record reads FAILED. A record
+  that says a run failed and gets further run again, naming none of these, reads FAILED, where it
+  read as saying less (exit 3). A record with a read taken out reads
+  FAILED, where one whose read found nothing passed as checked. Each run's record names its format and the
+  Holon that wrote it, and `holon verify` checks only records in the format it writes: of another
+  it says which Holon wrote it and to check it with that one (exit 3), where a record an older
+  Holon wrote could read FAILED. What it couldn't check it says as `Failed to check: run 4 read
+  notes.txt, …` (or `where run 12 began: …`), where it said `not re-run` and `state not checked`,
+  and it ends `INCOMPLETE: nothing here fails, but some of it Holon failed to check (said
+  above)`, exit 3 as before. What it quotes from an export it writes with control and direction
+  characters escaped, and it names the Holon that wrote a line only if that is a version, so a
+  changed export can't print a line of its own in the report. Why it couldn't check a run that
+  used a secret it says in plain words, the cause first (``Failed to check: run 4 made a number
+  from the secret api_key in the step `hash`, and without the secret Holon can check only a text
+  of 6 characters or more made from one``), and so does a replay that can't tell such a run
+  (`holon replay`, the editor's). What differs in a run it says as a plain sentence too: `run 9
+  DIFFERS: the answer the run gives when run again is not the answer in its record`, where it said
+  `what it answered`, and several reasons for one run are joined by semicolons. So is why it
+  couldn't check a run, why a record isn't one the server writes and why a run's state doesn't
+  follow, saying `each of runs 3 and 5` where it speaks of several. The rest of the report reads
+  in plain words too, from its first line to its last: one run or line is said in the singular
+  (`notes-api: 1 run, run 5`, `line 3 ISN'T A RUN`), and runs are listed as `runs 3, 5 and 9`. A
+  script that reads the report's lines must change; its exit codes don't. Where a run could not
+  have received something at a wait, the report says which wait, and why, right beside that reason,
+  and keeps it when the run's record says it failed. A crashed run's record says `it crashed:`
+  where it said `it panicked:`; records kept before keep their words and still check as crashes.
+  A run dropped past its deployment's pack limits says so in a sentence (`it sends 3 packs, more
+  than the 2 a run may (max_packs_per_run)`); records kept before keep their words and still check.
+  `holon replay` names both sides, the new version and the run as its record has it, and says what
+  differs in plain words (`2 changes to its state "count", where the run made 1`); the editor's
+  replay cards, the draft tab and the run pane's verdict read the same way. `holon verify --help`
+  and its errors when it can't start are in plain words too: an export of another format says
+  what it is and what this Holon reads, and the help counts runs given up under exit 3.
+  On the canvas, `?.` is
+  the read step with its setting "missing: nothing", and the check before a method is a step of its own,
+  `called_on`. The new sample **missing-values** shows
+  each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
+  before it pauses until it is deployed again from its code, and from then on answers as above.
+  What to do: before deploying it again, look at each read that may be missing, and write `?.`,
+  `?? default`, a check with `=== undefined`, or a `try` where you mean one. A flow started from
+  the samples shop, chat-proxy, gemini-chat, dexpaprika or stripe-to-slack reads on past a value
+  that may be missing, and answers 500 where it answered 400 or 502: their texts now check first
+  (`if (paid.answer === undefined) return status(502)` in shop), and yours can do the same.
+
 - **holon runs on Android phones, in Termux, with no proot.** Each release now holds
   `holon-aarch64-linux-android.tar.xz`, holon built for Android with the editor in it (the
   README's Installing says how to set it up). A folder a flow uses is checked on Android as on

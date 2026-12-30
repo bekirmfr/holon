@@ -137,7 +137,12 @@ the first, or after the last), when its `js()` functions want more than
 `max_fuel` instructions in all within one of those stretches, when it comes to hold more than
 `max_memory` bytes within one, or when it is past its time budget (`run_budget_ms`, the whole
 run's): the steps, instructions and bytes are counted within each stretch, and the time is read
-as it steps, so a run that only computes stops at its budget as one that calls out does. A step
+as it steps, so a run that only computes stops at its budget as one that calls out does. So does
+one that would send more than its `max_requests`, before it sends the request past them. Whoever
+ran it is told which limit, in the words its run log has: a route's caller, a person running its
+action and a WebSocket's open are answered 500 `{"error": "the run took more than 10000000 steps
+in one round (max_steps)"}` (or `the run took longer than 25s`, `the run needed more than 50
+outbound requests`); a flow that called its action is told it failed and where its log says why. A step
 is of the order of a node's work whatever the node does: a leaf that scans, writes or copies a
 list, a record, a text or bytes takes a step for each 32 items or 128 bytes of what it reads and
 makes, at every level (an item, a field or a length is only what it answers; an `append` or a `+`
@@ -147,10 +152,10 @@ past 16,777,216 UTF-16 units, a list past 1,048,576 items or bytes past 64 MiB (
 instead), so a run goes past its memory by no more than one step makes. A run takes the same steps
 and instructions on any machine, and `holon verify` runs it again with up to the ceilings' steps,
 instructions and bytes, so it finishes every run that finished (for that, a policy may lower the
-ceilings of `max_steps`, `max_fuel` and `max_memory` but not raise them); a run stopped short of
-the ceilings it reports as not run again to its end, as it can't know the host's defaults. The
-bytes a run holds aren't the same on every build (a 32-bit build's values are smaller), so a run
-stopped for its memory it reports so too. An outbound call past a limit, or one that gets no
+ceilings of `max_steps`, `max_fuel` and `max_memory` but not raise them). A run a limit stopped
+says in its record where (the step, and how many `js()` calls it had made), and `holon verify` stops it there again
+rather than counting, so it checks the same on every build, though the bytes a run holds aren't
+the same on every build (a 32-bit build's values are smaller). An outbound call past a limit, or one that gets no
 answer, fails as JavaScript's `fetch` rejects: `fetch failed (kind)`, which a `try` catches and
 which ends its handler outside one, with the kind one of `timeout`, `connect`,
 `dns`, `too_large`, `too_many_redirects`, `blocked_host`, `blocked_secret` (it holds a secret's value bound for a

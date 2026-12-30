@@ -251,8 +251,13 @@ fn serve_flow(
     }
     // One that panicked computed nothing to answer with: a 500, as where a panic is caught past
     // the run (dataplane.rs), not the "not found" of an answer that isn't there.
-    if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(crate::firing::PANICKED)) {
+    if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(crate::firing::crashed) {
         answer = data::DataResponse::json_error(500, "the request's handler failed");
+    }
+    // One stopped at one of its limits answers which, as its record says it
+    // (`FiredRun::limit_said`): its handler answered nothing.
+    if let Some(limit) = ran.as_ref().and_then(|r| r.run.limit_said(r.error.as_deref())) {
+        answer = data::DataResponse::json_error(500, limit);
     }
     // A read the host couldn't do fails its line (S2 step 4): uncaught, the route answers 500 with
     // its failure, as for any other. One whose writes didn't land (a database's, a file's, its
@@ -268,7 +273,7 @@ fn serve_flow(
     }
     // One whose packs were past its limits did nothing.
     if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(channels::SEND_FAILED)) {
-        answer = data::DataResponse::json_error(500, "this flow's packs were past its channel limits: its run log says why");
+        answer = data::DataResponse::json_error(500, channels::PAST_LIMITS_TOLD);
     }
     // A file it answered with, checked before its record is written, so the record says what was
     // sent: what went wrong is its entry's error.

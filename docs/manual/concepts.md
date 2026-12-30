@@ -44,7 +44,10 @@ thing that can stop one early.
 ### Absence instead of errors
 
 A value that doesn't arrive (a missing query parameter, a key that isn't stored, a signature that
-doesn't verify) is **absent**, and everything computed from it is absent too. Nothing throws.
+doesn't verify) is **absent**, and everything computed from it is absent too. Nothing throws but
+a read of a part of it, as in JavaScript (`a.b` on no value fails, and `a?.b` is absent), a
+comparison that can't be made (`a > 1` with `a` missing), and a calculation that can't be made
+(`a * 2` with `a` missing, `1 / 0`).
 A route then answers 404, or the status its `?? status(…)` says, a write that needed the value
 doesn't happen, and a call whose body needed it isn't sent. Choosing a fallback is explicit:
 `a ?? b`.
@@ -74,7 +77,7 @@ it may:
   read the secret "slack_webhook_path", and send it to https://hooks.slack.com
   read the secret "stripe_webhook_secret"
 with its secrets:
-  POST /stripe, line 48: sends the secret "slack_webhook_path" to https://hooks.slack.com
+  POST /stripe, line 49: sends the secret "slack_webhook_path" to https://hooks.slack.com
 ```
 
 Nobody writes the manifest, so nobody can understate it. A flow can't call a host without

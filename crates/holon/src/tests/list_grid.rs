@@ -142,7 +142,7 @@ fn arrow(form: &str, params: &str, answers: &str, kind: &str, statement: &str) -
         "by name" => format!("k{kind}"),
         "in a branch, ?:" => format!("({params}) => {}", answer(&format!("(x === \"zz2\" ? k{kind}(x) : `did ${{x}}`)"))),
         "in a branch, ??" => format!("({params}) => {}", answer(&format!("(({{ zz1: \"did zz1\", zz3: \"did zz3\" }})[x] ?? k{kind}(x))"))),
-        // `&&` and `||` take Booleans in a flow, so each is a test, and the value the item's text.
+        // Each side of `&&` and `||` a test, so each gives a Boolean, and the value the item's text.
         "in a branch, &&" => format!("({params}) => {}", answer(&format!("(x === \"zz2\" && k{kind}(x) === \"\" ? \"\" : `did ${{x}}`)"))),
         "in a branch, ||" => format!("({params}) => {}", answer(&format!("(x !== \"zz2\" || k{kind}(x) !== \"\" ? `did ${{x}}` : \"\")"))),
         f if f.starts_with("fails at zz") => format!("({params}) => {}", answer(&format!("k{kind}f{}(x)", &f["fails at zz".len()..]))),

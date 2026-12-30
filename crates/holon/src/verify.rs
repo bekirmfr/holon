@@ -21,36 +21,88 @@
 //!
 //! A run that failed is run again too: what it computed before it failed, and what its writes made
 //! of its state, are checked as any run's; its status may be its failure's. Some runs can't be run
-//! again at all: one that panicked (its record says what it did by then isn't in it, and is checked
+//! again at all: one that crashed (its record says what it did by then isn't in it, and is checked
 //! to), one whose such node the log keeps no outputs for (computed from a secret, which it never
-//! keeps; too large; or too deep), one that failed, and run again gets further (a limit of the server's stopped it, or dropped what it did), one
-//! that read a file whose text neither the export nor `--files` holds (its folder keeps only
-//! hashes). They are counted, not failed, and an export with any checks only so far: `holon
-//! verify` exits 3, not 0. So does one with a run whose state isn't checked (`States::unchecked`):
-//! nothing in it fails, and not everything in it was checked. One that failed may say less than it does run again, never other: the
-//! same run id, the outputs it keeps as computed, what it did and sent the start of what it does,
-//! and its status that or a failure's; one that says other differs. A request no route took, and a
-//! run turned away before it began, ran nothing: there is nothing to run again, and their entries
-//! are checked to say they did nothing.
+//! keeps; too large; or too deep), one that read a file whose text neither the export nor
+//! `--files` holds (its folder keeps only hashes). They are counted, not failed, and an export with
+//! any checks only so far: `holon verify` exits 3, not 0. So does one with a run whose state isn't
+//! checked (`States::unchecked`), and one the server dropped past a limit its deployment or its
+//! queue sets (`unchecked_drop`): nothing in it fails, and not everything in it was checked. One
+//! that failed is held to all its line says: where a limit stopped it (`stopped`), which limit the
+//! server dropped what it did past (`dropped`), or that a claim found a key busy, each run again to
+//! there; one that says none of those and, run again, gets further differs. A request no route
+//! took, and a run turned away before it began, ran nothing: there is nothing to run again, and
+//! their entries are checked to say they did nothing.
 
 use std::collections::BTreeSet;
 
 use crate::*;
 use holon_core::Observer;
-use holon_host::{Exchange, Limits, Performer, Waiting, Waits};
+use holon_host::{Claim, Exchange, Limits, Performer, Waiting, Waits};
 use recorder::{line_hash, LogEntry};
 
 mod replay;
 pub(crate) use replay::{handle_get_replay, Replays};
 #[cfg(test)]
-pub(crate) use replay::{replay, Granted};
+pub(crate) use replay::{replay, Granted, USES_MORE_THAN_A_ROUND, USES_WHAT_IS_NEVER_HELD};
 
 /// What an export says it is.
 pub(crate) const FORMAT: &str = "holon-runs/1";
 
+// Why a run computed from a secret isn't run again, in the owner's plain words (relayed
+// 2026-12-27, "Yes, as drafted"; the rule of 2026-12-05: the plain cause first, no internal
+// names). Each says "it" of one run and "the record" of its line, so `said_of` puts several runs
+// in as it puts one ("runs 3, 5 and 9 made a number from …").
+
 /// Why a run isn't run again when a node it needs computed something from a secret: the log keeps
 /// none of that (`firing::without_secret_derived`), and only the secret's value could make it again.
-pub(crate) const WITHHELD_NODE: &str = "it computed a value from a secret, which the log never keeps: only the secret could compute it again";
+pub(crate) const WITHHELD_NODE: &str = "it made something from a secret, which the record never keeps, and only the secret could work it out again";
+
+/// It computed with a secret where the log follows no steps (`SecretFed::followed_to`): inside a
+/// function applied to each item, a module, or deeper than [`recorder::Timer::DEPTH`].
+pub(crate) const WITHHELD_DEEP: &str = "it used a secret inside a function run on each item of a list, inside a module, or deeper than the record follows a run's steps, so the record leaves out what was made there, and only the secret could work it out again";
+
+/// It wrote, past a step its line doesn't keep, what it may have read out of a reply that echoed
+/// a secret, a write the server refuses (`secrets::echoed`).
+pub(crate) const REPLY_STORED: &str = "it stored something taken from a reply that sent a secret back, through a step the record doesn't keep, so Holon can't tell whether the server refused to store it";
+
+/// The same for its answer to its caller.
+pub(crate) const REPLY_ANSWERED: &str = "it answered with something taken from a reply that sent a secret back, through a step the record doesn't keep, so Holon can't tell whether the server refused to answer with it";
+
+/// Run again, it writes a secret's value or one computed from it, which the server refuses.
+pub(crate) const SECRET_STORED: &str = "it tried to store a secret, or something made from one, which the server refuses to do";
+
+/// It computed a step the log left out (too large) on a record keyed by a mark (`keyed`).
+pub(crate) const KEYED_BY_SECRET: &str = "it made an object whose key came from a secret, in a step too large for the record to keep; Holon checks with a stand-in for the secret, and an object orders and finds its keys by the stand-in, so the step may come out otherwise";
+
+/// It computed with a secret or a resume token at a node whose outputs the log doesn't keep.
+pub(crate) const NO_RESULTS_KEPT: &str = "it used a secret or a resume token in a step whose results the record doesn't keep, as they were too large or too deeply nested";
+
+/// How a reason ends where a step gave a number, a true or false, a list or an object from a
+/// secret: what no mark stands for ([`withheld_why`]).
+pub(crate) const ONLY_A_LONG_TEXT: &str = "Holon can check only a text of 6 characters or more made from one";
+
+/// How a reason ends where the line doesn't say why a step's text from a secret was left out.
+pub(crate) const RECORD_DOESNT_SAY: &str = "and the record doesn't say which";
+
+/// What Holon can't check of a run the server dropped past a limit (`unchecked_drop`): how the run
+/// ended, for one that failed and for a part that waits; and why, for a limit its deployment or its
+/// queue sets and for one of the server's own that such a limit may have come before. Then the
+/// limit's words.
+pub(crate) const DROPPED: &str = "it went past a limit at which the server fails a run and drops all it did";
+pub(crate) const PARKED_DROPPED: &str = "it began to wait with packs to send past a limit, none of which the server sent";
+pub(crate) const PAST_UNHELD: &str = "and the export does not hold that limit (the deployment's or a queue's), so Holon cannot check the number the record gives for it";
+pub(crate) const PAST_OWN: &str = "and that limit is the server's own, but one the export does not hold (the deployment's or a queue's) may have been passed first";
+/// The same two for a part that waits, whose pack limits only its deployment sets (no queue's).
+pub(crate) const PARKED_UNHELD: &str = "and the export does not hold that limit (the deployment's), so Holon cannot check the number the record gives for it";
+pub(crate) const PARKED_OWN: &str = "and that limit is the server's own, but one the export does not hold (the deployment's, on packs) may have been passed first";
+
+/// Why a run that failed, run again, differs: it gets further than its entry says, and nothing
+/// explains the failure (no place a limit stopped it, no key another run held, no refusal to answer
+/// with a secret on either side, nothing dropped past a limit run again); or its entry says other
+/// than that.
+pub(crate) const SAYS_NO_PLACE: &str = "its record says the run failed, but when run again the run does all its record says and more, and nothing explains the failure: its record names no limit that stopped the run and no key another run held, neither its record nor the run again shows a refusal to answer with a secret, and nothing is dropped past a limit when run again";
+pub(crate) const SAYS_OTHER: &str = "its record says the run failed, and when run again the run does other than its record says, not just more";
 
 /// What of a run's line `holon verify` doesn't hold it to by running the run again, by field (a
 /// field's path, as `tests::changes_of` names it, `*` any index), and what it is as `describe`
@@ -65,31 +117,174 @@ pub(crate) const WITHHELD_NODE: &str = "it computed a value from a secret, which
 /// (whoever started the run decides only a step that takes them, `decided_as`). `grant` names the
 /// grant it ran under by its hash: the export holds the units the runs ran, not the grants.
 pub(crate) const NOT_HELD: &[(&str, &str)] = &[
+    ("holon", "which Holon wrote its record"),
     ("at_ms", "when it began"),
     ("duration_ms", "how long it took"),
     ("timeline/*/start_us", "when each step began"),
     ("timeline/*/end_us", "when each step ended"),
-    ("session", "its run session"),
+    ("session", "which run session it ran in (a deployment begins one each time it is started or restored)"),
     ("commit/cell", "which load of the state it committed to"),
     ("commit/n", "its commit's number"),
-    ("retries", "how many times it ran again before its commit landed (its tries)"),
+    ("retries", "how many times the server tried it again before its commit landed (its tries)"),
     // What other runs did: which of the keys it read another held, how long it waited, and
     // whether one overtook it, sending it round again (`retries`).
     ("claims", "which keys it claimed before calling out, how long each waited and was held, and whether another run overtook it"),
     // The server's clock, as it saved what the run changed.
     ("saving", "how long each part of saving what it changed took"),
     ("by", "who called it (the server's account of its caller)"),
-    ("grant", "the grant it ran under (by its hash)"),
+    ("grant", "the grant it ran under (by its fingerprint)"),
     ("rounds/*/exchanges/*/start_us", "when each call began"),
     ("rounds/*/exchanges/*/end_us", "when each call ended"),
     // What only whoever holds the secret can hold: verify holds their form, each mark to the
     // start of a hash, and one commitment for one value across the export (`listed_secrets`).
-    ("derived/*", "the rest of each hash of a value computed from a secret, past what its mark shows (only the secret makes the value again)"),
+    ("derived/*", "the rest of each fingerprint of a value computed from a secret, past what its stand-in shows (only the secret makes the value again)"),
     ("committed", "the commitments to its secrets (only a secret and its salt make one again)"),
 ];
 
-/// What a mark stands for, as a reason for a run not run again ends: said once, here.
-pub(crate) const MARK_STANDS_FOR: &str = "only a text of 6 characters or more, in a step the log keeps, is carried through a replay";
+/// Why a run whose line is in a shape this Holon doesn't write (`recorder::RECORD_FORMAT`) isn't
+/// run again: which Holon wrote it, and what to do (the owner's words, relayed 2026-12-26, "With
+/// what to do"). Read by nothing but the person: the words may change here alone.
+fn in_another_shape(entry: &LogEntry) -> String {
+    let this = recorder::RECORD_FORMAT;
+    // The line's say-so, printed as advice: only a version's shape is taken as one.
+    let holon = entry.holon.0.as_ref();
+    let holon = if a_version(holon) { holon } else { "" };
+    match (entry.format.0, holon) {
+        (0, _) => format!("it was recorded by a Holon from before records named their format; {THIS_HOLON_CHECKS} {this}; check the export with that Holon"),
+        (n, "") => format!("it was recorded by a Holon the record does not name (record format {n}); {THIS_HOLON_CHECKS} {this}; check the export with a Holon that checks format {n}"),
+        (n, holon) => format!("it was recorded by Holon {holon} (record format {n}); {THIS_HOLON_CHECKS} {this}; check the export with Holon {holon}"),
+    }
+}
+
+/// Whether `text` has a version's shape (`0.1.0-rc.42`, `1.2.3+build.5`): a digit first, then
+/// letters, digits, dots, hyphens and pluses, 64 at most. A line's writer is its say-so, which
+/// the report would print as what to do: any other text is a writer the line doesn't name.
+fn a_version(text: &str) -> bool {
+    text.len() <= 64 && text.starts_with(|c: char| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+}
+
+/// `text` as the report shows it: each character that would move or recolour what a terminal
+/// shows, end the line, or turn the text around (a control character, a direction or zero-width
+/// mark) written as its escape (`\n`, `\u{1b}`, `\u{202e}`), so no text from an export makes
+/// a line of the report, or changes how one reads, that `describe` didn't write.
+pub(crate) fn shown(text: &str) -> std::borrow::Cow<'_, str> {
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}');
+    if !text.chars().any(hidden) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        match c {
+            c if c.is_control() => out.extend(c.escape_debug()),
+            c if hidden(c) => out.extend(c.escape_unicode()),
+            c => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+impl Report {
+    /// The report with every text it took from the export as [`shown`]: what `describe` writes.
+    /// Each field is named, so a new one doesn't compile here until it is said whether it holds
+    /// such a text (`tests::kept_records`' poisoned lines hold the rule).
+    fn shown(&self) -> Report {
+        let mut r = self.clone();
+        let s = |t: &mut String| {
+            if let std::borrow::Cow::Owned(o) = shown(t) {
+                *t = o;
+            }
+        };
+        let Report {
+            deployment,
+            runs: _,
+            first: _,
+            last: _,
+            trimmed: _,
+            after,
+            bad_lines: _,
+            malformed,
+            breaks: _,
+            lost: _,
+            gaps: _,
+            given_up,
+            given_up_unmatched: _,
+            given_up_unsealed: _,
+            head,
+            head_matches: _,
+            witnessed: _,
+            bad_units,
+            reruns,
+            given,
+            ids_given: _,
+            called_out: _,
+            events: _,
+            bad_event_lines: _,
+            event_breaks: _,
+            events_lost: _,
+            event_gaps: _,
+            events_head_matches: _,
+            witnessed_event: _,
+            states,
+            secret_requests: _,
+            secrets_outside,
+            token_requests: _,
+            tokens_outside,
+        } = &mut r;
+        s(deployment);
+        s(after);
+        s(head);
+        malformed.iter_mut().for_each(|(_, why)| s(why));
+        given_up.iter_mut().filter_map(|g| g.by.as_mut()).for_each(s);
+        bad_units.iter_mut().for_each(s);
+        for (_, came) in reruns.iter_mut() {
+            match came {
+                Rerun::Differs(why) | Rerun::Skipped(why) | Rerun::NothingRan(why) => s(why),
+                Rerun::Matched => {}
+            }
+        }
+        for stood in given.values_mut().flatten() {
+            let Stood { leaf, secrets, tokens, tainted, never_kept, derived: _, respelled: _ } = stood;
+            s(leaf);
+            secrets.iter_mut().chain(tokens.iter_mut()).chain(tainted.iter_mut()).chain(never_kept.iter_mut()).for_each(s);
+        }
+        for (_, name, host) in secrets_outside.iter_mut().chain(tokens_outside.iter_mut()) {
+            s(name);
+            s(host);
+        }
+        if let Some(States { began: _, beside: _, restored: _, fresh: _, left: _, unchecked: _, breaks }) = states {
+            breaks.iter_mut().for_each(|(_, how)| s(how));
+        }
+        r
+    }
+}
+
+/// What every reason [`in_another_shape`] gives says, which tells it from the others.
+pub(crate) const THIS_HOLON_CHECKS: &str = "this Holon checks format";
+
+/// Why a run after one whose line is in another shape isn't checked where it began: that run may
+/// have left the state it began from, and only the Holon that wrote it reads what it left.
+pub(crate) const OTHER_SHAPE_BEFORE: &str = "where it began: a run before it in the export is in a record format this Holon does not check, and may have left the state it began with";
+
+/// A line in a shape this Holon doesn't write, which doesn't read as its entries do: its number,
+/// its chain and its shape, the rest left to the Holon that wrote it. None for a line in this
+/// Holon's shape (it is changed into something else) or that doesn't say these.
+fn in_another_shape_heading(line: &str) -> Option<LogEntry> {
+    #[derive(Deserialize)]
+    struct Heading {
+        seq: u64,
+        #[serde(default)]
+        prev: String,
+        #[serde(default)]
+        lost_since: Option<u64>,
+        #[serde(default = "recorder::Format::none")]
+        format: recorder::Format,
+        #[serde(default = "recorder::Writer::none")]
+        holon: recorder::Writer,
+    }
+    let h: Heading = crate::wire::read_json(line.as_bytes()).ok()?;
+    (!h.format.is_this_holons()).then(|| LogEntry { seq: h.seq, prev: h.prev, lost_since: h.lost_since, format: h.format, holon: h.holon, ..LogEntry::default() })
+}
+
 
 /// Why a run that came out other than its entry says isn't said to differ, if the log left out
 /// what it would take to run it again: the outputs of a node that may compute from a secret,
@@ -118,9 +313,9 @@ fn left_out(root: &holon_core::Unit, resolver: &impl Resolver, entry: &LogEntry,
         return None;
     }
     if keyed {
-        return Some("it computed a step the log leaves out (too large) on a record keyed by a mark, which orders and finds by the mark, not by the value it stands for".into());
+        return Some(KEYED_BY_SECRET.into());
     }
-    (!unrecorded.is_empty()).then(|| "it computed with a secret or a resume token at a node the log keeps no outputs for (too large, or too deep)".into())
+    (!unrecorded.is_empty()).then(|| NO_RESULTS_KEPT.into())
 }
 
 /// Whether output `port` of `unit` is declared a true or false.
@@ -140,7 +335,7 @@ fn port_is_boolean(unit: &holon_core::Unit, port: usize) -> bool {
 /// log can't tell which.
 fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::SecretFed, entry: &LogEntry, never_keep: &[String]) -> String {
     if !fed.followed_to(recorder::Timer::DEPTH) {
-        return "it computed with a secret inside a function applied to each item, inside a module, or deeper than the log records a run's steps: the values made there can't each be marked, so the log withholds them, and only the secret could compute them again".into();
+        return WITHHELD_DEEP.into();
     }
     let unit_at = |path: &[u32]| {
         path.iter().try_fold(root, |unit, &child| match &unit.body {
@@ -156,7 +351,7 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
             holon_core::Type::Number => Some("a number"),
             holon_core::Type::Boolean => Some("a true or false"),
             holon_core::Type::List(_) | holon_core::Type::Product(_) => Some("a list"),
-            holon_core::Type::Record => Some("a record"),
+            holon_core::Type::Record => Some("an object"),
             _ => None,
         })
     };
@@ -164,22 +359,24 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
     let Some((path, unit, what)) = ran.iter().find_map(|(path, unit)| Some((*path, *unit, Some(gives(unit, path)?)))).or(ran.first().map(|(path, unit)| (*path, *unit, None))) else {
         return WITHHELD_NODE.into();
     };
-    let leaf = match &unit.body {
-        holon_core::UnitBody::Primitive { name } => format!("`{name}`"),
-        _ => "a step".into(),
+    let in_step = match &unit.body {
+        holon_core::UnitBody::Primitive { name } => format!(" in the step `{name}`"),
+        _ => String::new(),
     };
     let from: Vec<&str> = entry.secrets.keys().filter(|name| taint::SecretFed::of_secret(root, resolver, name).derives(path)).map(String::as_str).collect();
-    let from = match from.as_slice() {
-        [] => "a secret".to_string(),
-        [name] => format!("the secret {name}"),
-        names => format!("the secrets {}", names.join(", ")),
+    let (from, without) = match from.as_slice() {
+        [] => ("a secret".to_string(), "the secret"),
+        [name] => (format!("the secret {name}"), "the secret"),
+        names => (format!("the secrets {}", names.join(", ")), "the secrets"),
     };
+    // A text from a secret is left out too short, as no text, holding a value the flow never
+    // keeps (`never_keep`, no hash of it kept), or in a step too large even marked or carrying a
+    // file it keeps by its hash (`secrets::Measured`): the line doesn't say which.
+    let never = if never_keep.is_empty() { String::new() } else { format!(" a text holding a value the flow never keeps ({}),", never_keep.join(", ")) };
     match what {
-        Some(what) => format!("{leaf} computed {what} from {from}: {MARK_STANDS_FOR}"),
-        None if never_keep.is_empty() => format!("{leaf} computed from {from} a value no mark stands for (too short, or not a text), or one a step the log doesn't keep gave (too large even marked, or carrying a file it keeps by its hash): {MARK_STANDS_FOR}"),
+        Some(what) => format!("it made {what} from {from}{in_step}, and without {without} {ONLY_A_LONG_TEXT}"),
         None => format!(
-            "{leaf} computed from {from} a value no mark stands for (too short, not a text, or a text holding a value under a key its flow never keeps, {}, of which the record keeps no hash), or one a step the log doesn't keep gave (too large even marked, or carrying a file it keeps by its hash): {MARK_STANDS_FOR}",
-            never_keep.join(", ")
+            "it made something from {from}{in_step} that the record left out: a text shorter than 6 characters, something other than a text,{never} or the result of a step too large for the record or holding a file, {RECORD_DOESNT_SAY}"
         ),
     }
 }
@@ -581,11 +778,11 @@ pub(crate) fn read_export(path: &Path, keys: impl FnOnce() -> Result<std::sync::
     let mut opened = std::io::BufReader::with_capacity(64 << 10, opened);
     let mut text = String::new();
     if opened.fill_buf().map_err(|e| said(e, &|e| e.to_string()))?.starts_with(&[0x1f, 0x8b]) {
-        flate2::bufread::GzDecoder::new(opened).read_to_string(&mut text).map_err(|e| said(e, &|e| format!("it is gzipped, but: {e}")))?;
+        flate2::bufread::GzDecoder::new(opened).read_to_string(&mut text).map_err(|e| said(e, &|e| format!("it is gzipped, but what it holds cannot be read ({e})")))?;
     } else {
         opened.read_to_string(&mut text).map_err(|e| said(e, &|e| e.to_string()))?;
     }
-    let mut export: Export = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut export: Export = serde_json::from_str(&text).map_err(|e| format!("it is not a run export ({e})"))?;
     export.sealed = sealed;
     Ok(export)
 }
@@ -602,7 +799,7 @@ pub(crate) fn bytes_of(hex: &str) -> Option<Vec<u8>> {
 }
 
 /// What one run came to when run again.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Rerun {
     /// It produced what the log says.
     Matched,
@@ -616,7 +813,7 @@ pub(crate) enum Rerun {
 }
 
 /// What checking an export found.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Report {
     pub(crate) deployment: String,
     /// The runs in it, oldest and newest seq.
@@ -666,7 +863,7 @@ pub(crate) struct Report {
     pub(crate) bad_units: Vec<String>,
     /// Each run, by seq, with what running it again came to.
     pub(crate) reruns: Vec<(u64, Rerun)>,
-    /// The runs checked given what the log kept for nodes that can't be computed again (fed a
+    /// The runs checked using what the log kept for nodes that can't be computed again (fed a
     /// secret or a token): by seq, each such node, so the report names what it took on trust.
     pub(crate) given: BTreeMap<u64, Vec<Stood>>,
     /// The runs whose run id was taken from the log, not made again: it was made from a secret or
@@ -706,7 +903,7 @@ pub(crate) struct Report {
 }
 
 /// What checking that each run's state follows from the one before found (`check_states`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct States {
     /// The runs that began from the state the run before them left; of those, the ones that ran
     /// beside another run (`beside`), whose state may be one an earlier run left or began with,
@@ -714,8 +911,8 @@ pub(crate) struct States {
     pub(crate) began: Vec<u64>,
     pub(crate) beside: Vec<u64>,
     pub(crate) restored: Vec<u64>,
-    /// The runs that began from nothing, as a log's first does: an empty state, after no commit,
-    /// in an export from the log's first line ([`began_from_nothing`]).
+    /// The runs that began from nothing, as a deployment's first run does: an empty state, after
+    /// no commit, in an export from the log's first line ([`began_from_nothing`]).
     pub(crate) fresh: Vec<u64>,
     /// The runs that left what their writes make of the state they began with.
     pub(crate) left: Vec<u64>,
@@ -773,14 +970,16 @@ fn shown_parts(shown: &str) -> Option<(u32, &str)> {
 fn listed_secrets(entry: &LogEntry, line: &str, committed: &mut BTreeMap<(bool, String, u32, String), (u64, String)>) -> Option<String> {
     for (name, c) in &entry.committed {
         if !matches!(c.kind.as_str(), "local" | "reference") || c.commitment.len() != 64 || !c.commitment.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            return Some(format!("what its entry says the secret {name:?} is held to isn't a kind and a commitment"));
+            return Some(format!("its record's commitment to the secret {name:?} is not written as the server writes one (a kind, local or reference, and 64 hex digits)"));
         }
         let Some((version, print)) = entry.secrets.get(name).and_then(|shown| shown_parts(shown)) else {
-            return Some(format!("its entry commits to the secret {name:?} and doesn't list which version it was given"));
+            return Some(format!("its record holds a commitment to the secret {name:?}, but does not say which version of it the run was given"));
         };
         match committed.get(&(c.server, name.clone(), version, print.to_string())) {
             Some((first, other)) if *other != c.commitment => {
-                return Some(format!("the commitment its entry has for the secret {name} v{version} #{print}: run {first} recorded another for the same value"));
+                return Some(format!(
+                    "its record's commitment to version {version} of the secret {name:?} (fingerprint #{print}) is not the one run {first}'s record gives for the same value"
+                ));
             }
             Some(_) => {}
             None => {
@@ -790,7 +989,7 @@ fn listed_secrets(entry: &LogEntry, line: &str, committed: &mut BTreeMap<(bool, 
     }
     let hash = |h: &String| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if !entry.derived.iter().all(hash) || !entry.derived.windows(2).all(|pair| pair[0] < pair[1]) {
-        return Some("what its entry lists as computed from a secret isn't hashes, each once and in order".into());
+        return Some("the fingerprints its record lists of values computed from a secret are not each 64 hex digits, once each and in order".into());
     }
     if !line.contains("‹secret:") && !line.contains(secrets::DERIVED_MARK) {
         return None;
@@ -812,14 +1011,18 @@ fn listed_secrets(entry: &LogEntry, line: &str, committed: &mut BTreeMap<(bool, 
                 for (piece, mark) in secrets::read_marked(&s, entry.escaped) {
                     if mark && let Some(print) = piece.strip_prefix(secrets::DERIVED_MARK).and_then(|rest| rest.strip_suffix('›')) {
                         if print.len() != 8 || !entry.derived.iter().any(|h| h.starts_with(print)) {
-                            odd = odd.or(Some(format!("a mark of a value computed from a secret reads #{print}, and its entry lists no hash that begins so")));
+                            odd = odd.or(Some(format!(
+                                "a stand-in in its record for a value computed from a secret reads #{print}, which is not the first 8 digits of any fingerprint its record lists"
+                            )));
                         }
                         continue;
                     }
                     let Some((name, version, print)) = mark.then(|| secret_mark(&piece)).flatten() else { continue };
                     let kept = prints.entry((name.to_string(), version)).or_insert_with(|| print.to_string());
                     if kept != print {
-                        odd = odd.or(Some(format!("a mark of the secret {name} v{version} reads #{print}, where its entry, or another mark of it, has #{kept}")));
+                        odd = odd.or(Some(format!(
+                            "a stand-in in its record for version {version} of the secret {name:?} reads #{print}, where its record's list of secrets, or another stand-in for the same version, reads #{kept}"
+                        )));
                     }
                 }
             }
@@ -841,6 +1044,9 @@ struct Given {
     /// What was taken from the log for a leaf that is a function of its inputs, each of which
     /// tells its value from another (`Asserting::taken`).
     taken: Vec<Taken>,
+    /// Where it settled waiting, run again, by name: an approval's steps, none for an event's.
+    /// What a later part of its run is delivered there is held to it (`rerun`'s `waited`).
+    waited: BTreeMap<String, Option<String>>,
 }
 
 /// What the log recorded for one leaf fed what it never holds, taken as recorded: what the leaf
@@ -879,25 +1085,32 @@ pub(crate) struct Stood {
 }
 
 impl Stood {
-    /// What it was fed, as the report says it: `the secret api_token v3 #a1b2c3d4`.
+    /// What it was fed, as the report says it: `version 3 of the secret "api_token" (fingerprint
+    /// #a1b2c3d4)`.
     fn fed(&self) -> String {
         let some = |one: &str, many: &str, items: &[String]| match items {
             [] => None,
             [item] => Some(format!("{one} {item}")),
             items => Some(format!("{many} {}", items.join(", "))),
         };
+        // Each secret as the run's entry shows it (`api_token v3 #a1b2c3d4`), by its parts; one
+        // the entry doesn't show so (from before marks named a version), as it is.
+        let secret = |item: &String| match item.split_once(' ').and_then(|(name, shown)| Some((name, shown_parts(shown)?))) {
+            Some((name, (version, print))) => format!("version {version} of the secret {name:?} (fingerprint #{print})"),
+            None => format!("the secret {item}"),
+        };
         let fed: Vec<String> = [
-            some("the secret", "the secrets", &self.secrets),
+            (!self.secrets.is_empty()).then(|| self.secrets.iter().map(secret).collect::<Vec<_>>().join(" and ")),
             some("the token", "the tokens", &self.tokens),
-            some("the request's", "the request's", &self.tainted).map(|t| t + ", which the log never keeps"),
+            some("the request's", "the request's", &self.tainted).map(|t| t + ", which the record never keeps"),
             some("the request's", "the request's", &self.never_kept).map(|t| t + ", which its flow never keeps"),
             self.derived.then(|| "a value computed from a secret".to_string()),
-            self.respelled.then(|| "a text that held a secret spelled another way, withheld whole".to_string()),
+            self.respelled.then(|| "a text that held a secret spelled another way, which the record withholds whole".to_string()),
         ]
         .into_iter()
         .flatten()
         .collect();
-        if fed.is_empty() { "a placeholder".into() } else { fed.join(" and ") }
+        if fed.is_empty() { "a stand-in".into() } else { fed.join(" and ") }
     }
 }
 
@@ -987,10 +1200,13 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
     let mut last: Option<u64> = None;
     let mut numbered: BTreeMap<(String, u64), u64> = BTreeMap::new();
     for (i, line) in export.lines.iter().enumerate() {
-        let Ok(entry) = crate::wire::read_json::<LogEntry>(line.as_bytes()) else {
+        let Some(entry) = crate::wire::read_json::<LogEntry>(line.as_bytes()).ok().or_else(|| in_another_shape_heading(line)) else {
             report.bad_lines.push(i + 1);
             continue;
         };
+        // A line in another shape is chained and numbered as any is; what it says of its run is
+        // read by the Holon that wrote it.
+        let ours = entry.format.is_this_holons();
         if head.is_empty() {
             report.trimmed = !entry.prev.is_empty();
             report.after = entry.prev.clone();
@@ -1001,24 +1217,29 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
         if let Some(before) = last
             && entry.seq <= before
         {
-            report.malformed.push((entry.seq, format!("it is numbered {}, after run {before}", entry.seq)));
+            report.malformed.push((entry.seq, format!("its record comes after run {before}'s, but the server numbers each run higher than the one before it")));
         }
         match entry.lost_since {
-            Some(from) if from >= entry.seq => report.malformed.push((entry.seq, format!("it says the runs from {from} were lost before it, and it is run {}", entry.seq))),
-            Some(from) if last.is_some_and(|before| from <= before) => {
-                report.malformed.push((entry.seq, format!("it says the runs from {from} were lost before it, and run {} is here", last.unwrap_or(0))))
-            }
+            Some(from) if from >= entry.seq => report.malformed.push((
+                entry.seq,
+                format!("its record says the server could not write the records of the runs before it from run {from} on, but no such run comes before run {}", entry.seq),
+            )),
+            Some(from) if last.is_some_and(|before| from <= before) => report.malformed.push((
+                entry.seq,
+                format!("its record says the server could not write the records of the runs before it from run {from} on, but run {}'s record is in the export", last.unwrap_or(0)),
+            )),
             _ => {}
         }
-        if let Some(why) = ill_formed(&entry, &marks) {
+        if let Some(why) = ill_formed(&entry, &marks).filter(|_| ours) {
             report.malformed.push((entry.seq, why));
         }
         // A commit is counted once in its state's count.
-        if let Some(c) = &entry.commit
+        if ours
+            && let Some(c) = &entry.commit
             && let Some(n) = c.n
             && let Some(other) = numbered.insert((c.cell.clone(), n), entry.seq)
         {
-            report.malformed.push((entry.seq, format!("its commit is numbered {n}, as run {other}'s is")));
+            report.malformed.push((entry.seq, format!("its record numbers the run's commit {n}, as run {other}'s does in the same load of the state, where the server gives each number once")));
         }
         // The runs missing before it, but those it says were lost.
         let said = lost_before(&entry);
@@ -1073,16 +1294,32 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
     // The commitment each value of a secret was recorded with: by whose secret it is, its name
     // and version and the value's fingerprint, the first run that recorded it, and what.
     let mut committed: BTreeMap<(bool, String, u32, String), (u64, String)> = BTreeMap::new();
+    // Where each run settled waiting, run again ([`Given::waited`]).
+    let mut waited: Vec<BTreeMap<String, Option<String>>> = Vec::new();
     for (i, (entry, line)) in entries.iter().enumerate() {
-        let earlier: Vec<&LogEntry> =
-            entries[..i].iter().map(|(e, _)| e).filter(|e| !entry.run_id.is_empty() && e.run_id == entry.run_id).collect();
+        if !entry.format.is_this_holons() {
+            lefts.push(None);
+            waited.push(BTreeMap::new());
+            report.reruns.push((entry.seq, Rerun::Skipped(in_another_shape(entry))));
+            continue;
+        }
+        let same_run = |e: &LogEntry| !entry.run_id.is_empty() && e.run_id == entry.run_id;
+        // Its earlier parts: each line of its run before it, one in another record format among
+        // them as this Holon reads it (their rounds answer this part's calls, the first names who
+        // started the run, the last's events are held to this one's). Fine while format 1 is the
+        // only one written: such a line is from before formats, which nothing promises to check
+        // (owner, "Start at the launch"). How a part after a line of another format reads once
+        // there is a second (as a state after one, OTHER_SHAPE_BEFORE, say) is the owner's.
+        let earlier: Vec<&LogEntry> = entries[..i].iter().map(|(e, _)| e).filter(|e| same_run(e)).collect();
+        let waited_before: BTreeMap<String, Option<String>> = entries[..i].iter().zip(&waited).filter(|((e, _), _)| same_run(e)).flat_map(|(_, w)| w.clone()).collect();
         let mut given = Given::default();
         let mut left = None;
         let came_to = match past_bounds(&entry.unit, &refs, &resolver) {
             Some(why) => Rerun::Differs(why),
-            None => rerun(entry, &earlier, &texts, &holon_module::WithEngine::new(&resolver, holon_module::shared()), &marks, &mut given, &mut left),
+            None => rerun(entry, &earlier, &waited_before, &texts, &holon_module::WithEngine::new(&resolver, holon_module::shared()), &marks, &mut given, &mut left),
         };
         lefts.push(left);
+        waited.push(std::mem::take(&mut given.waited));
         // A leaf is a function of its inputs: what the log recorded for it here is what it
         // recorded for the same leaf and inputs in every other run, or one of the two isn't what
         // the leaf gave. Which one, only the secret could say; the later one is said to differ.
@@ -1098,7 +1335,7 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
         }
         let came_to = match (came_to, belied) {
             (Rerun::Differs(why), _) => Rerun::Differs(why),
-            (_, Some((leaf, first))) => Rerun::Differs(format!("what the log recorded for {leaf}, taken from it: run {first} recorded other for the same inputs")),
+            (_, Some((leaf, first))) => Rerun::Differs(format!("its record and run {first}'s record give different values for a {leaf} step fed the same inputs")),
             (came_to, None) => came_to,
         };
         // What it says of its secrets agrees with itself, and with the runs before it.
@@ -1121,7 +1358,15 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
     }
     let events: Vec<crate::events::Event> = export.events.iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let given: Vec<(u64, u64)> = report.given_up.iter().map(|g| (g.from, g.to)).collect();
-    report.states = check_states(&entries, &lefts, &events, &marks, &resolver, !report.trimmed, &given);
+    // Of lines in another shape, only where they are: what their runs began from and left is read
+    // by the Holon that wrote them.
+    let other: Vec<(u64, u64)> = entries.iter().filter(|(e, _)| !e.format.is_this_holons()).map(|(e, _)| (e.seq, e.seq)).collect();
+    let lefts: Vec<Option<Left>> = lefts.into_iter().zip(&entries).filter(|(_, (e, _))| e.format.is_this_holons()).map(|(l, _)| l).collect();
+    let entries: std::borrow::Cow<[(LogEntry, &str)]> = match other.is_empty() {
+        true => std::borrow::Cow::Borrowed(&entries),
+        false => std::borrow::Cow::Owned(entries.iter().filter(|(e, _)| e.format.is_this_holons()).cloned().collect()),
+    };
+    report.states = check_states(&entries, &lefts, &events, &marks, &resolver, !report.trimmed, &given, &other);
     check_sends(&entries, &resolver, &marks, &mut report);
     report
 }
@@ -1144,14 +1389,20 @@ fn past_bounds(unit: &str, refs: &std::collections::BTreeMap<Hash, Vec<Hash>>, r
             continue;
         }
         if seen.len() > MAX_CLOSURE_UNITS {
-            return Some(format!("its unit's closure has more than {MAX_CLOSURE_UNITS} units, more than the server runs"));
+            return Some(format!("its record says the run ran a version of the flow made of more than {MAX_CLOSURE_UNITS} parts, more than the server runs"));
         }
         queue.extend(children.iter().copied());
     }
     if closure_depth(root, refs) > MAX_CLOSURE_DEPTH {
-        return Some(format!("its unit nests more than {MAX_CLOSURE_DEPTH} units deep, deeper than the server runs"));
+        return Some(format!("its record says the run ran a version of the flow whose parts nest more than {MAX_CLOSURE_DEPTH} levels deep, deeper than the server runs"));
     }
-    seen.iter().find_map(|h| Some(format!("its closure's unit {} {}, and the server doesn't run it", to_hex(h), invalid(resolver.resolve(h)?, resolver)?)))
+    seen.iter().find_map(|h| {
+        Some(format!(
+            "its record says the run ran a version of the flow with a part that fails the server's checks, and the server does not run such a version (part {} {})",
+            to_hex(h),
+            invalid(resolver.resolve(h)?, resolver)?
+        ))
+    })
 }
 
 /// What a request failed with before it left the host: it went nowhere.
@@ -1227,7 +1478,7 @@ fn check_sends(entries: &[(LogEntry, &str)], resolver: &impl holon_core::Resolve
 /// panicked ran, but its entry keeps nothing of it (`firing::panicked`): no state it began from or
 /// left.
 fn ran(e: &LogEntry) -> bool {
-    !e.run_id.is_empty() && !e.error.as_deref().is_some_and(|e| e.ends_with(firing::TURNED_AWAY) || e.starts_with(firing::PANICKED))
+    !e.run_id.is_empty() && !e.error.as_deref().is_some_and(|e| e.ends_with(firing::TURNED_AWAY) || firing::crashed(e))
 }
 
 /// When a run ran, to the millisecond, its commit included (`duration_ms` is taken as it returns).
@@ -1256,11 +1507,11 @@ fn beside(a: &LogEntry, b: &LogEntry) -> bool {
 
 /// Why a run with no run before it here isn't checked where it began, in an export that begins
 /// after the log's first line: the runs before it would check it.
-pub(crate) const NONE_BEFORE: &str = "where it began: no run before it here, as the export begins after the log's first run (the runs before it would check it)";
+pub(crate) const NONE_BEFORE: &str = "where it began: the export begins after the deployment's first run and holds no run it could have begun after (the runs before it would check it)";
 
 /// Why a run with no run before it here, in an export from the log's first line, isn't checked
 /// where it began: its line says it began from a state, or after a commit, as no log's first run does.
-pub(crate) const NOT_FROM_NOTHING: &str = "where it began: no run before it here, and not from nothing (an empty state, after no commit), as a log's first run begins";
+pub(crate) const NOT_FROM_NOTHING: &str = "where it began: the export begins at the deployment's first run and holds no run it could have begun after, yet its record does not say it began from nothing (an empty state, after no commit)";
 
 /// Whether `b`'s line says it began from nothing, as a log's first run does: an empty state, after
 /// no commit (`after` 0, or none in a line written before commits were numbered).
@@ -1270,11 +1521,11 @@ fn began_from_nothing(b: &LogEntry) -> bool {
 
 /// Why a run after runs given up removing the deployment ([`Report::given_up`]) isn't checked where
 /// it began.
-pub(crate) const GIVEN_UP_BEFORE: &str = "where it began: runs between it and the run before it here were given up when the deployment was removed, and may have left it";
+pub(crate) const GIVEN_UP_BEFORE: &str = "where it began: runs since the run before it were given up when the deployment was removed, and may have left the state it began with";
 
 /// Why a run that began from the state the server loaded after a crash isn't checked where it began.
 pub(crate) const CUT_OFF: &str =
-    "where it began: from the state the server loaded after a crash, which a run the crash cut off between its commit and its line may have left (its events say so)";
+    "where it began: from the state the server loaded after a crash, which a run cut off between its commit and its record may have left (the flow's timeline says so)";
 
 /// What a run a start named lost is said for what it left (`Event::lost`, persist.rs's
 /// `lost_lines`): the state it committed isn't the one on disk. The owner's words, settled 2026-12-11.
@@ -1328,6 +1579,7 @@ fn check_states(
     resolver: &impl holon_core::Resolver,
     from_the_first: bool,
     given_up: &[(u64, u64)],
+    other_shape: &[(u64, u64)],
 ) -> Option<States> {
     if !entries.iter().any(|(e, _)| e.state_after.is_some()) {
         return None;
@@ -1369,11 +1621,17 @@ fn check_states(
 
         // Where it began.
         match hash(i) {
-            None => states.unchecked("where it began: its state holds a secret's or a token's placeholder", b.seq),
+            None => states.unchecked("where it began: the state it began with holds a stand-in for a secret or a token", b.seq),
             Some(h) if resumed => match first_part {
                 Some(f) if hash(f) == Some(h) => states.began.push(b.seq),
-                Some(f) => states.breaks.push((b.seq, format!("a resumed part begins from the state its run began with (run {}), and it didn't", entries[f].0.seq))),
-                None => states.unchecked("where it began: it is a resumed part, and its run's first part isn't here", b.seq),
+                Some(f) => states.breaks.push((
+                    b.seq,
+                    format!("it is a later part of a run, which begins from the state the run's first part (run {}) began with, but its record says it began from another", entries[f].0.seq),
+                )),
+                None => states.unchecked(
+                    "where it began: it is a later part of a run, which begins from the state the run's first part began with, and the export does not hold that first part",
+                    b.seq,
+                ),
             },
             // The run whose commit it began after left the state it began from.
             Some(h) if began_after(entries, b).is_some_and(|p| p.state_after.as_ref() == Some(h)) => states.began.push(b.seq),
@@ -1387,18 +1645,19 @@ fn check_states(
                 if let Some(p) = began_after(entries, b)
                     && p.state_after.is_some()
                     && !events.iter().any(|ev| (moves_state(ev) || ev.loaded.is_some()) && p.seq < ev.run_seq && ev.run_seq <= b.seq)
-                    && !lost.iter().chain(given_up).any(|(from, to)| p.seq < *to && *from < b.seq) =>
+                    && !lost.iter().chain(given_up).chain(other_shape).any(|(from, to)| p.seq < *to && *from < b.seq) =>
             {
-                states.breaks.push((b.seq, format!("it began after run {}'s commit, from a state other than the one that run left", p.seq)));
+                states.breaks.push((b.seq, format!("its record says it began after run {0}'s commit, but the state it says it began with is not the one run {0} left", p.seq)));
             }
             Some(h) => {
                 // The run before it that committed: one that failed did only if it left a state.
                 match entries[..i].iter().rposition(|(e, _)| ran(e) && (e.error.is_none() || e.state_after.is_some())) {
+                    None if other_shape.iter().any(|(from, _)| *from < b.seq) => states.unchecked(OTHER_SHAPE_BEFORE, b.seq),
                     None if from_the_first && began_from_nothing(b) => states.fresh.push(b.seq),
                     None => states.unchecked(if from_the_first { NOT_FROM_NOTHING } else { NONE_BEFORE }, b.seq),
                     Some(pi) => match &entries[pi].0.state_after {
                         None => states.unchecked(
-                            "where it began: the run before it kept no state it left (its version held none, or the state, unchanged, couldn't be kept)",
+                            "where it began: the record of the run before it keeps no copy of the state that run left (its version held no state, or it changed nothing and its state could not be kept)",
                             b.seq,
                         ),
                         Some(left) if left == h => states.began.push(b.seq),
@@ -1412,10 +1671,10 @@ fn check_states(
                                     states.restored.push(b.seq);
                                 }
                                 Some((n, _)) if ev.kind == "restore" => {
-                                    states.breaks.push((b.seq, format!("it began from a state other than the one the restore before it put back (run {n}'s)")))
+                                    states.breaks.push((b.seq, format!("the state its record says it began with is not the one the restore before it put back (the state run {n} left)")))
                                 }
                                 _ => states.unchecked(
-                                    "where it began: after a deploy, a stop, or a restore of a state not here, which put a state in place (the events say which)",
+                                    "where it began: since the run before it, a deploy, a stop, or a restore of a state the export does not hold put a state in place (the flow's timeline says which)",
                                     b.seq,
                                 ),
                             }
@@ -1429,6 +1688,8 @@ fn check_states(
                             if from_before || from_beside {
                                 states.began.push(b.seq);
                                 states.beside.push(b.seq);
+                            } else if other_shape.iter().any(|(from, to)| p.seq < *to && *from < b.seq) {
+                                states.unchecked(OTHER_SHAPE_BEFORE, b.seq);
                             } else if before_the_first(entries, b) {
                                 states.unchecked(if from_the_first { NOT_FROM_NOTHING } else { NONE_BEFORE }, b.seq);
                             } else if named_lost(p) && events.iter().any(|ev| ev.loaded.as_ref() == Some(h) && p.seq < ev.run_seq && ev.run_seq <= b.seq) {
@@ -1440,13 +1701,13 @@ fn check_states(
                             {
                                 states.unchecked(why, b.seq);
                             } else if lost.iter().any(|(from, to)| p.seq < *to && *from < b.seq) {
-                                states.unchecked("where it began: a run between it and the run before it here, whose line the server couldn't write, may have left it", b.seq);
+                                states.unchecked("where it began: a run since the run before it, whose record the server could not write, may have left the state it began with", b.seq);
                             } else if given_up.iter().any(|(from, to)| p.seq < *to && *from < b.seq) {
                                 states.unchecked(GIVEN_UP_BEFORE, b.seq);
                             } else if events.iter().any(|ev| ev.loaded.as_ref() == Some(h) && p.seq < ev.run_seq && ev.run_seq <= b.seq) {
                                 states.unchecked(CUT_OFF, b.seq);
                             } else {
-                                states.breaks.push((b.seq, format!("it began from a state the run before it (run {}) didn't leave, nor a run beside it", p.seq)));
+                                states.breaks.push((b.seq, format!("the state its record says it began with is not the one the run before it (run {}) left, nor one a run beside it left", p.seq)));
                             }
                         }
                     },
@@ -1474,18 +1735,21 @@ fn check_states(
         {
             match written_on(then, left) {
                 Some(h) if &h == after => states.left.push(b.seq),
-                _ => states.breaks.push((b.seq, "the state it left isn't the one the commit before its own left, its writes applied".into())),
+                _ => states.breaks.push((b.seq, "the state its record says it left is not what its writes, when run again, make of the state the commit before its own left".into())),
             }
             continue;
         }
         if resumed {
-            states.unchecked("what it left: it is a resumed part, whose writes land on the state as it is by then, and the commit before its own isn't here", b.seq);
+            states.unchecked(
+                "what it left: it is a later part of a run, whose writes land on the state as it is by then, and the export does not hold the state the commit before its own left, or it wrote a collection",
+                b.seq,
+            );
             continue;
         }
         if !side_by_side && left.collections.is_empty() {
             match restore::snapshot_hash(&left.state) {
                 Ok(h) if &h == after => states.left.push(b.seq),
-                _ => states.breaks.push((b.seq, "the state it left isn't the one it began with, its writes applied".into())),
+                _ => states.breaks.push((b.seq, "the state its record says it left is not what its writes, when run again, make of the state it began with".into())),
             }
             continue;
         }
@@ -1493,11 +1757,11 @@ fn check_states(
         let Some((_, then)) = began.iter().flatten().find(|(h, _)| h == after) else {
             states.unchecked(
                 if ran_beside {
-                    "what it left: it ran beside another run, and no run here began from the state it left"
+                    "what it left: it ran beside another run, and no run in the export began from the state it left"
                 } else if side_by_side {
-                    "what it left: an unrecorded handler that writes the state may have run beside it, and no run here began from the state it left"
+                    "what it left: an unrecorded handler that writes the state may have run beside it, and no run in the export began from the state it left"
                 } else {
-                    "what it left: it wrote a collection, and no run here began from the state it left"
+                    "what it left: it wrote a collection, and no run in the export began from the state it left"
                 },
                 b.seq,
             );
@@ -1506,9 +1770,9 @@ fn check_states(
         let same = |k: &String| then.hash_of(k) == left.state.hash_of(k);
         let rest = || then.iter().chain(left.state.iter()).map(|(k, _)| k).filter(|k| !left.collections.contains(*k) && !unrecorded.contains(*k)).all(same);
         if !left.wrote.iter().all(same) {
-            states.breaks.push((b.seq, "the state it left doesn't hold what it wrote".into()));
+            states.breaks.push((b.seq, "the state its record says it left does not hold what it writes when run again".into()));
         } else if !ran_beside && !rest() {
-            states.breaks.push((b.seq, "the state it left isn't the one it began with, its writes applied".into()));
+            states.breaks.push((b.seq, "the state its record says it left is not what its writes, when run again, make of the state it began with".into()));
         } else {
             states.left.push(b.seq);
         }
@@ -1602,9 +1866,9 @@ fn lightly(moved: &BTreeSet<String>, p: &Light, b: &Light) -> Option<&'static st
     if moved.is_empty() || !moved.iter().all(|k| unrecorded(k) || lazy(k)) {
         None
     } else if moved.iter().all(unrecorded) {
-        Some("where it began: an unrecorded handler that writes the state may have run before it, which the log doesn't hold")
+        Some("where it began: the state's keys that changed since the run before it are all written by unrecorded handlers, one of which may have run in between")
     } else {
-        Some("where it began: a lazy handler that writes the state may have run before it, its record or the state it saved lost to a crash")
+        Some("where it began: the state's keys that changed since the run before it are all written by lazy or unrecorded handlers, and a lazy one may have run in between, its record or saved state lost to a crash")
     }
 }
 
@@ -1715,12 +1979,12 @@ impl Texts<'_> {
         let Some(body) = &entry.body else { return Ok(None) };
         let Some(text) = body.blob.as_ref().and_then(|b| self.blobs.get(b)) else {
             return Err(Rerun::Skipped(format!(
-                "its request's body ({} bytes) is kept by hash, and the export doesn't hold it (the server couldn't keep it, or the export left it out)",
+                "it was sent a request body of {} bytes, of which the export holds only the fingerprint (the server could not keep it, or the export left it out)",
                 body.size
             )));
         };
         if blake3::hash(text.as_bytes()).to_hex().as_str() != body.hash {
-            return Err(Rerun::Differs("the text kept for its request's body isn't the body it was sent".into()));
+            return Err(Rerun::Differs("the text kept for the request's body is not the body the run was sent".into()));
         }
         let mut filled = entry.clone();
         filled.put_body(text);
@@ -1734,7 +1998,7 @@ impl Texts<'_> {
         let Some(file) = &read.file else {
             // The server keeps the hash and size of every whole file a run read (folders.rs).
             if read.answer.is_some() && reads_a_file(&read.request) {
-                return Err(Rerun::Differs(format!("its line keeps no hash or size for {}, which it read", what(read))));
+                return Err(Rerun::Differs(format!("its record keeps no fingerprint or size for {}, which the run read", what(read))));
             }
             return Ok(read.answer.as_ref().map(|a| marks.read(a, escaped)));
         };
@@ -1752,7 +2016,7 @@ impl Texts<'_> {
             if let Some(bytes) = bytes.filter(|_| !marks.carried(&answer))
                 && (blake3::hash(bytes).to_hex().as_str() != file.hash || bytes.len() as u64 != file.size)
             {
-                return Err(Rerun::Differs(format!("the text its line keeps for {} isn't the file it names (its hash and size)", what(read))));
+                return Err(Rerun::Differs(format!("the text its record keeps for {} does not match the fingerprint and size the record gives for that file", what(read))));
             }
             return Ok(Some(answer));
         }
@@ -1762,17 +2026,17 @@ impl Texts<'_> {
         }
         if let Some(text) = file.blob.as_ref().and_then(|b| self.blobs.get(b)) {
             if blake3::hash(text.as_bytes()).to_hex().as_str() != file.hash || text.len() as u64 != file.size {
-                return Err(Rerun::Differs(format!("the text kept for {} isn't the file it read", what())));
+                return Err(Rerun::Differs(format!("the text the export keeps for {} does not match the fingerprint and size its record gives for that file", what())));
             }
             return Ok(Some(Value::Text(text.clone())));
         }
         match self.files.get(&file.hash) {
             Some(path) => match std::fs::read_to_string(path) {
                 Ok(text) => Ok(Some(Value::Text(text))),
-                Err(e) => Err(Rerun::Skipped(format!("it read {}, and {} can't be read as text: {e}", what(), path.display()))),
+                Err(e) => Err(Rerun::Skipped(format!("it read {}, and the matching file in the --files folder ({}) cannot be read as text: {e}", what(), path.display()))),
             },
             None => Err(Rerun::Skipped(format!(
-                "it read {}, whose text the export doesn't hold (its folder keeps hashes, the server no longer keeps it, or the export left it out): give it with --files",
+                "it read {}, whose text the export does not hold, because its folder keeps only fingerprints (--keep hash), the server no longer keeps the text, or the export left it out: give it with --files",
                 what()
             ))),
         }
@@ -1782,16 +2046,16 @@ impl Texts<'_> {
     /// file given with `--files`, checked against the file's hash.
     fn bytes(&self, file: &recorder::LoggedFile, what: &str) -> Result<Option<Value>, Rerun> {
         if let Some(kept) = file.blob.as_ref().and_then(|b| self.blob_bytes.get(b)) {
-            let bytes = holon_core::text_bytes(kept, "base64").ok_or_else(|| Rerun::Differs(format!("the bytes kept for {what} aren't base64")))?;
+            let bytes = holon_core::text_bytes(kept, "base64").ok_or_else(|| Rerun::Differs(format!("the bytes kept for {what} cannot be read (they are not base64)")))?;
             if blake3::hash(&bytes).to_hex().as_str() != file.hash || bytes.len() as u64 != file.size {
-                return Err(Rerun::Differs(format!("the bytes kept for {what} aren't the file it read")));
+                return Err(Rerun::Differs(format!("the bytes the export keeps for {what} do not match the fingerprint and size its record gives for that file")));
             }
             return Ok(Some(Value::Bytes(bytes)));
         }
         match self.files.get(&file.hash) {
-            Some(path) => std::fs::read(path).map(|b| Some(Value::Bytes(b))).map_err(|e| Rerun::Skipped(format!("it read {what}, and {} can't be read: {e}", path.display()))),
+            Some(path) => std::fs::read(path).map(|b| Some(Value::Bytes(b))).map_err(|e| Rerun::Skipped(format!("it read the bytes of {what}, and the matching file in the --files folder ({}) cannot be read: {e}", path.display()))),
             None => Err(Rerun::Skipped(format!(
-                "it read {what}, whose bytes the export doesn't hold (its folder keeps hashes, the server no longer keeps them, or the export left them out): give it with --files"
+                "it read the bytes of {what}, which the export does not hold, because its folder keeps only fingerprints (--keep hash), the server no longer keeps them, or the export left them out: give it with --files"
             ))),
         }
     }
@@ -1805,20 +2069,20 @@ impl Texts<'_> {
         if let Some(text) = kept {
             let proof: Option<Vec<[u8; 32]>> = range.proof.iter().map(|h| blake3::Hash::from_hex(h).ok().map(|h| *h.as_bytes())).collect();
             let (Some(before), Some(after), Some(proof)) = (ranges::unhex(&range.before), ranges::unhex(&range.after), proof) else {
-                return Err(Rerun::Differs(format!("the proof kept for {} isn't hex", what(read))));
+                return Err(Rerun::Differs(format!("the proof its record keeps for the part of {} it read cannot be read (it is not hex)", what(read))));
             };
             let bytes = [before.as_slice(), text.as_bytes(), after.as_slice()].concat();
             let a = range.start.checked_sub(before.len() as u64);
             let fits = range.end.checked_sub(range.start) == Some(text.len() as u64)
                 && a.and_then(|a| ranges::root_of(file.size, a, &bytes, &proof)).is_some_and(|h| h.to_hex().as_str() == file.hash);
             if !fits {
-                return Err(Rerun::Differs(format!("bytes {}..{} kept for {} aren't part of the file it read", range.start, range.end, what(read))));
+                return Err(Rerun::Differs(format!("bytes {} to {} kept for {} are not part of the file the run read", range.start, range.end, what(read))));
             }
             return Ok(Some(folders::range_answer(lines, &text)));
         }
         let Some(path) = self.files.get(&file.hash) else {
             return Err(Rerun::Skipped(format!(
-                "it read part of {}, whose text the export doesn't hold (its folder keeps hashes, the server no longer keeps it, or the export left it out): give the file with --files",
+                "it read part of {}, whose text the export does not hold, because its folder keeps only fingerprints (--keep hash), the server no longer keeps the text, or the export left it out: give the file with --files",
                 what(read)
             )));
         };
@@ -1830,7 +2094,7 @@ impl Texts<'_> {
         });
         match got.map(|_| String::from_utf8(part)) {
             Ok(Ok(text)) => Ok(Some(folders::range_answer(lines, &text))),
-            _ => Err(Rerun::Skipped(format!("it read part of {}, and {} doesn't have it as text", what(read), path.display()))),
+            _ => Err(Rerun::Skipped(format!("it read part of {}, and that part of the matching file in the --files folder ({}) cannot be read as text", what(read), path.display()))),
         }
     }
 }
@@ -1889,9 +2153,11 @@ pub(crate) fn handler_of(server: &Server, kind: &str, label: &str) -> Result<(Ha
 /// Run `entry` again from what it records (and what the earlier parts of the same run, `earlier`,
 /// record: a resumed run's outbound answers and reads), and compare. `given` is set to what the
 /// log's record stood in for: nodes (`Asserting`), and the run id.
+#[allow(clippy::too_many_arguments)]
 fn rerun(
     entry: &LogEntry,
     earlier: &[&LogEntry],
+    waited: &BTreeMap<String, Option<String>>,
     texts: &Texts,
     resolver: &impl holon_core::Resolver,
     marks: &Marks,
@@ -1907,20 +2173,20 @@ fn rerun(
     };
     let entry = filled.as_ref().unwrap_or(entry);
     match &entry.error {
-        Some(e) if e.ends_with(firing::TURNED_AWAY) => return nothing_ran(entry, "it was turned away before it began (a run lock)"),
+        Some(e) if e.ends_with(firing::TURNED_AWAY) => return nothing_ran(entry, "the run was turned away before it began: it waited too long for its turn to run"),
         // As the server writes it (`firing::panicked`): nothing it did is in it, so nothing is
         // checked, and one that says it did something is no such entry.
-        Some(e) if e.starts_with(firing::PANICKED) && did_something(entry) => {
-            return Rerun::Differs("it panicked, and yet its entry says it did something".into());
+        Some(e) if firing::crashed(e) && did_something(entry) => {
+            return Rerun::Differs("its record says the run crashed, and yet says it did something".into());
         }
-        Some(e) if e.starts_with(firing::PANICKED) => return Rerun::Skipped(format!("it failed: {e}")),
+        Some(e) if firing::crashed(e) => return Rerun::Skipped(format!("it crashed, and the record keeps nothing done before the crash (the record's error: {e})")),
         _ => {}
     }
     let Some(deployment) = parse_hash(&entry.unit) else {
-        return Rerun::Differs("its entry doesn't name its unit".into());
+        return Rerun::Differs("its record does not name the version of the flow that ran".into());
     };
     let Some(deployed) = resolver.resolve(&deployment) else {
-        return Rerun::Differs(format!("its unit {} isn't in the export", holon_author::first_chars(&entry.unit, 12)));
+        return Rerun::Differs(format!("the version of the flow that ran ({}) is not in the export", holon_author::first_chars(&entry.unit, 12)));
     };
 
     // What it ran: the handler its kind and label name (`handler_of`), with what was sent, or
@@ -1928,14 +2194,14 @@ fn rerun(
     let (root, inputs) = match &entry.route {
         Some(label) => {
             let Ok(server) = read_server(deployed, resolver) else {
-                return Rerun::Differs("it names a handler, but its unit isn't a server".into());
+                return Rerun::Differs("its record names a handler, but the version that ran has no handlers".into());
             };
             let (handler, sent) = match handler_of(&server, &entry.kind, label) {
                 Ok(found) => found,
-                Err(what) => return Rerun::Differs(format!("its unit has no {what} {label:?}")),
+                Err(what) => return Rerun::Differs(format!("the version that ran has no {what} {label:?}")),
             };
             let Some(root) = resolver.resolve(&handler) else {
-                return Rerun::Differs(format!("the handler of {label:?} isn't in the export"));
+                return Rerun::Differs(format!("the handler of {label:?} is not in the export"));
             };
             (root, if sent { vec![entry.request.as_ref().map(|r| marks.read(r, entry.escaped))] } else { Vec::new() })
         }
@@ -1945,13 +2211,13 @@ fn rerun(
     let mut extra = Vec::new();
     for (name, value) in &entry.sourced {
         let Some(cap) = durable::capability_named(name) else {
-            return Rerun::Skipped(format!("it read {name}, which verify can't supply"));
+            return Rerun::Skipped(format!("it read a value of a kind this Holon does not know ({name}), so Holon cannot give it again"));
         };
         extra.push((cap, marks.read(value, entry.escaped)));
     }
     let values: BTreeMap<String, Value> = entry.state_before.iter().map(|(k, v)| (k.clone(), marks.read(v, entry.escaped))).collect();
     let Ok(state) = State::from_values(values) else {
-        return Rerun::Differs("its state isn't data a state holds, or doesn't encode".into());
+        return Rerun::Differs("the state its record says the run began with is not something a flow's state can hold".into());
     };
 
     // A secret stands in as its placeholder (a token too: `Logged::token`), as the marks the log
@@ -1974,7 +2240,7 @@ fn rerun(
         .chain(extra.iter().filter(|(_, v)| holon_host::is_storable(v)).chain(&placeholders).map(|(cap, value)| (cap.clone(), value)))
         .collect();
 
-    let mut differs = Vec::new();
+    let mut differs: Vec<String> = Vec::new();
     let nonce = bytes_of(&entry.nonce).and_then(|b| <[u8; 16]>::try_from(b).ok());
     // A run's id hashes what started it as its record writes it (`firing::run_id_of`, R80), so
     // it is made again from the record's own values as they are, marks and all. A run whose
@@ -2016,7 +2282,7 @@ fn rerun(
     given.id = !made && everywhere.iter().any(|(p, places)| !at_start(p, *places));
     let id_matches = made || given.id;
     if !id_matches {
-        differs.push("its run id");
+        differs.push("the run's id in its record is not the one made from what started it".into());
     }
 
     // Its outbound requests are answered from the record, never sent again: the earlier parts' as
@@ -2053,14 +2319,30 @@ fn rerun(
         }
         reads.push((read.path.clone(), marks.read(&read.request, escaped), Ok(answer)));
     }
+    // Where its line says a key it claimed was held by another run past its wait: run again, that
+    // claim finds it so, and the run fails there, as the server's did.
+    let busy = busy_at(entry);
     let mut waits = Logged {
         reads,
         asked: vec![false; entry.reads.len()],
         events: entry.events.iter().map(|(k, v)| (k.clone(), marks.read(v, entry.escaped))).collect(),
         reached: BTreeMap::new(),
         marks: marks.clone(),
+        unrecorded: false,
+        busy: busy.clone(),
+        claims: 0,
     };
     let limits = rerun_limits();
+    // Where its line says each of its limits ran out (`stopped`): run again, it stops there, each
+    // limit counted by none of this build's steps, fuel, bytes or time (owner 2026-12-26, "Yes,
+    // in stage 3"). A line that says none is run to its end.
+    let mut stops = Vec::new();
+    for stop in &entry.stopped {
+        match stop.to_host() {
+            Ok(stop) => stops.push(stop),
+            Err(why) => return Rerun::Differs(format!("where its record says a limit stopped the run cannot be read ({why})")),
+        }
+    }
     let mut host = RecordingHost::new();
     // What may be computed from a secret it was given, by the walk the server withholds and
     // marks it by (`firing::without_secret_derived`, `FiredRun::withholds_output`,
@@ -2073,23 +2355,26 @@ fn rerun(
     // the server's did (R115): a run that failed so fails so again. A retry's earlier parts
     // (before a wait) hold back theirs too (firing.rs).
     let held_by: &[Round] = if entry.retries > 0 { &prior } else { tried };
-    let outcome = run_rounds(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, held_by, marks);
+    let outcome = holon_host::run_rounds_stopping(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, held_by, marks, &stops);
     // A node computed on its placeholders gives what the run gave, written with them; the log
     // recording other for it is a record that isn't the run's.
     if observer.belied {
-        differs.push("what a step computed on its marks gives, from what the log recorded for it");
+        differs.push("a step that only passes on or compares a hidden secret gives, when run again, something other than its record says".into());
     }
     // What is taken from the log can't be computed, but it can be what its leaf never gives.
     if observer.misshapen {
-        differs.push("the shape of what the log recorded for a step taken from it");
+        differs.push("its record says a step gave a kind of value that step can never give".into());
     }
     // Each call its line records was made: by the node at its path, with that very request.
     if network.unasked() {
-        differs.push("a call its line records that no node makes run again");
+        differs.push("its record lists a call that the run does not make when run again".into());
     }
     // And each read: the server records one once, however often the run asks it (`RunWaits`).
     if waits.unasked() {
-        differs.push("a read its line records that no node makes run again");
+        differs.push("its record lists a read that the run does not make when run again".into());
+    }
+    if waits.unrecorded {
+        differs.push("the run makes a read when run again that its record does not list".into());
     }
     given.taken = observer.taken.values().cloned().collect();
     // Each node stood in for, its secrets as the run's entry shows them (their version and
@@ -2215,7 +2500,7 @@ fn rerun(
         let waiting = if outcome.waiting.is_empty() { Vec::new() } else { channels::settled_sends(&outcome.outputs) };
         let logged = |c: &Capability| entry.performed.iter().chain(&entry.progress).any(|l| l.capability == format!("{c:?}"));
         if host.performed.iter().chain(&waiting).any(|(c, _)| keeps(c) && most.feeds_effect(c) && !least.feeds_effect(c) && !logged(c)) {
-            return Rerun::Skipped("it wrote what it read out of a reply that sent a secret back, past a step whose outputs its line doesn't keep: whether the server refused that write can't be told, so it isn't run again".into());
+            return Rerun::Skipped(REPLY_STORED.into());
         }
         // Each noted as the server notes it, in its order: one holding a secret's value by that
         // rule (`secrets::secret_in`: here its mark, or one for a spelling no mark stands for),
@@ -2234,16 +2519,28 @@ fn rerun(
 
     // What is left of its writes: one of those is refused there by its value.
     if host.performed.iter().any(|(c, p)| keeps(c) && marks.carries_secret(p)) {
-        return Rerun::Skipped("it wrote a secret's value, or one computed from it, which the server refuses: not run again".into());
+        return Rerun::Skipped(SECRET_STORED.into());
     }
     // And one computed from a secret too short to be a mark (a number, a true or false): refused
     // there all the same, by where it came from (noted above).
     host.performed.retain(|(c, _)| !(keeps(c) && fed.derives_effect(c)));
+    // What the server holds a run's writes and sends to once it is over (`firing::past_its_limits`):
+    // past one of those limits it drops all the run did, and its line says which (`dropped`). Run
+    // again, the same check drops it again, each limit at the server's own number or, where its
+    // deployment or its queue sets it (the export holds neither), at the number its line keeps, the
+    // others of those held to none ([`Held`]). So a line that names none is held to the server's own
+    // limits, and one that names one to its number too.
+    let held = Held::of(entry.dropped.as_ref());
+    let past = firing::past_its_limits(&host.performed, files_read(entry), &held.files, &held.channels, |queue| held.largest(queue));
+    let unchecked = past.as_ref().and_then(|past| unchecked_drop(past, &host.performed, entry));
+    if past.is_some() {
+        host.performed.clear();
+    }
     // What it produced, as the log would write it, to compare with what the log wrote.
     let outputs: Vec<Option<SValue>> =
         outcome.outputs.iter().map(|o| o.as_ref().map(|v| marks.write(SValue::from_core(&folders::loggable_output(v))))).collect();
     if json(&outputs) != json(&entry.outputs) {
-        differs.push("its outputs");
+        differs.push("what the run produces when run again is not what its record says it produced".into());
     }
     let performed: Vec<PerformedEntry> = host
         .performed
@@ -2251,7 +2548,7 @@ fn rerun(
         .map(|(c, p)| PerformedEntry { capability: format!("{c:?}"), payload: marks.write(SValue::from_core(&folders::loggable(c, p))) })
         .collect();
     if json(&performed) != json(&entry.performed) {
-        differs.push("the effects it performed");
+        differs.push("what the run does when run again (its writes, deletes, sends and log lines) is not what its record lists".into());
     }
     // The effects it held and didn't make, with why, and those refused (skipped.rs): worked out
     // again by the server's walk, on the steps run again and the reads the line keeps, for a run
@@ -2266,7 +2563,7 @@ fn rerun(
         Vec::new()
     };
     if json(&notes) != json(&entry.skipped) {
-        differs.push("the effects it held and didn't make");
+        differs.push("the things the run left undone or was refused, and why, are not what its record lists".into());
     }
     // A line that says its record withholds keeps nothing that may be computed from a secret,
     // and is one that computed with one: else it says other than the server writes. Nor is it
@@ -2280,13 +2577,13 @@ fn rerun(
         && !entry.timeline.iter().any(|t| fed.derives(&t.path))
         && entry.timeline.iter().filter(|t| fed.taken(&t.path)).all(|t| t.outputs.is_some());
     if entry.withheld && (fed.is_empty() || nothing_withheld || entry.timeline.iter().any(|t| t.outputs.is_some() && fed.derives(&t.path))) {
-        return Rerun::Differs("its line says it withholds what the run computed from a secret, and keeps a step that may hold it, computed with none, or did nothing that makes it withhold".into());
+        return Rerun::Differs("its record says it withholds what the run computed from a secret, but that does not fit the run: it keeps a step that may hold such a value, or no step used a secret, or nothing called for withholding".into());
     }
     // And one that says it withholds nothing had a key to mark what it computed with: the
     // server has one just where the entry commits to a secret (its salt), and withholds
     // without one.
     if !entry.withheld && given_one && !fed.is_empty() && entry.committed.is_empty() {
-        return Rerun::Differs("its line says it withholds nothing the run computed from a secret, and commits to no secret: the server has no key to mark such values without one".into());
+        return Rerun::Differs("its record says it withholds nothing the run computed from a secret, but it holds no commitment to a secret, and without one the server withholds such values".into());
     }
     // The steps it took, as the log keeps them.
     kept.extend(folders::written_texts(&host.performed).into_iter().filter_map(|t| carried_text(&Value::Text(t.to_string()))));
@@ -2309,16 +2606,22 @@ fn rerun(
         entry.escaped,
     );
     if !steps.whole {
-        differs.push("the steps it took (its timeline)");
+        differs.push("the steps the run takes when run again, or what each step gives, are not the ones in its record".into());
     }
-    // A part that settled waiting: the packs it sent as it parked are what it settled.
-    let progress: Vec<PerformedEntry> = if outcome.waiting.is_empty() { Vec::new() } else { channels::settled_sends(&outcome.outputs) }
+    // A part that settled waiting: the packs it sent as it parked are what it settled, unless they
+    // were past its channel limits, held as above: then none, and its line says so (`dropped`).
+    let settled: Vec<(Capability, Value)> = if outcome.waiting.is_empty() { Vec::new() } else { channels::settled_sends(&outcome.outputs) }.into_iter().filter(|(c, _)| !refused(c)).collect();
+    let parked_past = channels::past_pack_limits(&settled, &held.channels);
+    let progress: Vec<PerformedEntry> = settled
         .iter()
-        .filter(|(c, _)| !refused(c))
+        .filter(|_| parked_past.is_none())
         .map(|(c, p)| PerformedEntry { capability: format!("{c:?}"), payload: marks.write(SValue::from_core(p)) })
         .collect();
     if json(&progress) != json(&entry.progress) {
-        differs.push("the packs it sent as it waited");
+        differs.push("the packs the run sends as it begins to wait, when run again, are not what its record lists".into());
+    }
+    if json(&past.as_ref().or(parked_past.as_ref()).map(firing::Past::logged)) != json(&entry.dropped) {
+        differs.push("when run again, the run goes past another limit than its record says, or only one of the two goes past a limit".into());
     }
     // A file's status is the host's checks' too: a 304 for the request's cached copy, or what its
     // entry's error says they found.
@@ -2362,7 +2665,7 @@ fn rerun(
         if !unapproved.is_empty() && least.reaches_output(0) {
             refusals = unapproved.into_iter().map(|n| (firing::echo_refused(&echo_hosts, n), n.clone())).collect();
         } else if !unapproved.is_empty() && most.reaches_output(0) {
-            return Rerun::Skipped("its answer was read out of a reply that sent a secret back, past a step whose outputs its line doesn't keep: whether the server refused it can't be told, so it isn't run again".into());
+            return Rerun::Skipped(REPLY_ANSWERED.into());
         }
     }
     let says_refused = |e: &str| e.starts_with("refused to answer with the secret ") || e.starts_with("refused to answer with what ");
@@ -2377,10 +2680,10 @@ fn rerun(
                 let told = recorder::body_text(&data::DataResponse::json_error(500, &listeners::told_refused(name)).body);
                 let body_as_told = entry.response_body.as_ref().is_some_and(|b| *b == told || (fed.derives_output(0) && b == taint::WITHHELD));
                 if entry.kind == "request" && (entry.status != Some(500) || !body_as_told) {
-                    differs.push("what its caller was told when its answer was refused");
+                    differs.push("the server refused the run's answer, but the answer in its record is not the one the server gives then".into());
                 }
             }
-            None => differs.push("whether its answer was refused (the server refuses one holding a secret it may not answer with, and only such a one)"),
+            None => differs.push("its record and the run, when run again, disagree on whether the server refused its answer for holding a secret, or for which secret".into()),
         }
     }
     if entry.kind == "request"
@@ -2388,31 +2691,48 @@ fn rerun(
         && let Some(status) = entry.status
         && answered() != status
     {
-        differs.push("the status it answered");
+        differs.push("the status code the run answers with when run again is not the one in its record".into());
     }
     // What it answered, as its line keeps it, made again where its status is: a run that
     // finished. A kind that answers nothing keeps none.
     if entry.error.is_none() && !answered_as_said(entry, outcome.outputs.first().and_then(Option::as_ref), fed.derives_output(0), marks) {
-        differs.push("what it answered");
+        differs.push("the answer the run gives when run again is not the answer in its record".into());
     }
     // Where it waits: the points it settled waiting at, as it parked (`durable::park_if_waiting`),
     // or none, where parking it failed (its error says so).
     let waits_at: Vec<&str> = outcome.waiting.iter().map(|w| w.name.as_str()).collect();
     let parked: Vec<&str> = entry.parked.iter().map(String::as_str).collect();
     if parked != waits_at && (entry.error.is_none() || !parked.is_empty()) {
-        differs.push("where it waits");
+        differs.push("the points where the run waits when run again are not the ones in its record".into());
     }
     // What was delivered to it: each at a point it reached waiting, and an approval's what its
     // decisions deliver, taken as the server takes them, by the steps it asks for there and
-    // whoever started it (its first part's line says who).
+    // whoever started it (its first part's line says who). A part that failed before it got
+    // there (its last try held back at a call before the point, say: its first took the event)
+    // is held to the point its earlier part settled waiting at, run again: the waiting the server
+    // kept and delivered it to (`durable::decide`, `resume_parked`).
+    given.waited = outcome.waiting.iter().map(|w| (w.name.clone(), w.approval.clone())).collect();
     let starter = earlier.iter().find(|e| e.kind != "resume").and_then(|e| e.by.as_deref());
-    let delivered = waits.events.iter().find_map(|(name, event)| match waits.reached.get(name) {
-        None => Some(format!("{name:?} was delivered, and it doesn't wait there")),
+    let delivered = waits.events.iter().find_map(|(name, event)| match waits.reached.get(name).or(entry.error.as_ref().and(waited.get(name))) {
+        None => Some(format!("when run again, the run does not wait at {name:?}")),
         Some(Some(steps)) => durable::StoredWaiting::decided_as(name, steps, event, starter).err(),
         Some(None) => None,
     });
-    if delivered.is_some() {
-        differs.push("what was delivered to it");
+    // Its why stands beside it, wherever it is in the line, and stays when a bracket about the
+    // whole run follows (owner 2026-12-27, answer 5: "Yes, beside it").
+    if let Some(why) = &delivered {
+        differs.push(format!("its record says the run received something at a wait that it could not have received there ({why})"));
+    }
+    // A later part is delivered what its run was delivered so far, and the event that resumed
+    // it: the server adds that one to the others (`durable::ParkedRun::resume`), so each event the
+    // last earlier part that ran holds is in its line, the same, but at a point that part waits at
+    // (delivered there now). Run again or not, what an earlier part took stays as it took it.
+    let before = earlier.iter().rev().find(|e| !e.error.as_deref().is_some_and(|e| e.ends_with(firing::TURNED_AWAY)));
+    let as_before = before.is_none_or(|b| {
+        b.events.iter().all(|(name, was)| b.parked.contains(name) || entry.events.get(name).is_some_and(|is| marks.read(is, entry.escaped) == marks.read(was, b.escaped)))
+    });
+    if !as_before {
+        differs.push("a later part of this run says it received something other than its earlier part recorded".into());
     }
     // A run that finished and changed its state kept the state it left (`firing::keep_state`), or
     // failed saying why: a line that keeps none is no such run's.
@@ -2422,12 +2742,59 @@ fn rerun(
         _ => false,
     });
     if entry.error.is_none() && outcome.error.is_none() && changed && entry.state_after.is_none() {
-        differs.push("the state it left (its line keeps none)");
+        differs.push("the run changed its state, but its record keeps no copy of the state it left".into());
     }
     // One that failed may have failed here too, or after it finished: at its commit, or past a
     // limit of the server's.
     if outcome.error.is_some() && entry.error.is_none() {
-        differs.push("whether it finished");
+        differs.push("its record says the run did not fail, but run again it fails".into());
+    }
+    // One the server dropped past a limit (`dropped`), run again to its end and dropped again, is
+    // held to the limit's words as its error and to the server's answer to such a run. A refused
+    // run's are the refusal's (above).
+    if let Some(past) = &past
+        && !refusal_held
+    {
+        if !entry.error.as_deref().is_some_and(|e| past.says(e)) {
+            differs.push("the run goes past a limit when run again, but the error in its record is not that limit's message".into());
+        }
+        if !answered_dropped(entry, past, outcome.outputs.first().and_then(Option::as_ref), answered(), fed.derives_output(0), marks) {
+            differs.push("the run goes past a limit when run again, but the answer in its record is not what the server answers then".into());
+        }
+    }
+    // One a limit stopped where its line says, run again to that place, is held to all its line
+    // says, as one that finished is, and to what the server says of such a run: where each limit
+    // ran out (made again the server's way), its error (the limit's words, with the number its
+    // line keeps) and what it answered (those words, `FiredRun::limit_said`); the state it left,
+    // the one it began with, the states' check holds. A refused run's error and answer are the
+    // refusal's (above).
+    //
+    // So is one whose line says a key it claimed was busy, run again to that claim: its error the
+    // claim's words, and what it answered the server's answer to such a run.
+    if !stops.is_empty() {
+        let again: Vec<recorder::LoggedStop> = outcome.stops.iter().map(recorder::LoggedStop::from_host).collect();
+        if json(&again) != json(&entry.stopped) {
+            differs.push("when run again, a limit stops the run at another place than its record says, or not at all".into());
+        }
+        let said = outcome.error.as_ref().map(holon_host::RunError::message);
+        if !refusal_held && said != entry.error {
+            differs.push("a limit stopped the run, but the error in its record is not that limit's message".into());
+        }
+        if !refusal_held
+            && let Some(said) = &said
+            && !answered_failed(entry, said, false, fed.derives_output(0))
+        {
+            differs.push("a limit stopped the run, but the answer in its record is not that limit's message".into());
+        }
+    }
+    if let Some((_, key)) = &busy
+        && !refusal_held
+    {
+        if outcome.error != Some(holon_host::RunError::Busy { key: key.clone() }) {
+            differs.push("its record says the run waited too long for a key another run held, but when run again it claims no such key there".into());
+        } else if !answered_failed(entry, entry.error.as_deref().unwrap_or_default(), true, fed.derives_output(0)) {
+            differs.push("the run waited too long for a key another run held, but the answer in its record is not what the server answers then".into());
+        }
     }
 
     // What its writes make of the state it began with, for `check_states`: a placeholder in it
@@ -2456,8 +2823,10 @@ fn rerun(
         *left = Some(Left { state: after, wrote, collections });
     }
 
+    // A drop at a limit the export doesn't hold, or one that such a limit may have come before.
+    let unchecked = unchecked.or_else(|| parked_past.as_ref().map(unchecked_parked));
     match differs.is_empty() {
-        true => Rerun::Matched,
+        true => unchecked.map_or(Rerun::Matched, Rerun::Skipped),
         // The log keeps no outputs for a node that may compute with a secret unless it has a mark
         // for every value the run computed from one, by the rule the server withholds them by
         // (`firing::without_secret_derived`): run again without them, such a run isn't the run
@@ -2465,16 +2834,19 @@ fn rerun(
         // secret inside a function applied to each item is asked for nothing). For other nodes,
         // the outputs were too large or too deep to keep. Each is a different thing to be told.
         false if let Some(why) = left_out(root, resolver, entry, &observer.unrecorded, observer.keyed, &never_keep) => Rerun::Skipped(why),
-        // Stopped by a limit verify isn't held to (its budget, the clock), or one past which the
-        // server dropped what it did (a file's, a queue's size): run again, it goes further. So
-        // its entry may say less than the run again does, never other: the same run, each output
-        // it keeps as computed, what it did and sent the start of what it does again, and the
-        // status it answered either that or a failure's. A changed line can take away, not change.
-        // A refused run's error is the refusal, never a limit's: it isn't one a limit stopped.
+        // One that failed and, run again, gets further than its line says, saying no more than the
+        // start of what it does: a limit stopped it and its line names no place (`stopped`), the
+        // server dropped what it did and its line names no limit (`dropped`), or a claim found a
+        // key busy and its line names another. Each is one the server writes with its place, and
+        // a line without it isn't one the server wrote (owner 2026-12-27, "Yes, in stage 3"):
+        // it differs, said so.
         false if let Some(e) = &entry.error
-            && !refusal_held =>
+            && !refusal_held
+            && stops.is_empty()
+            && busy.is_none()
+            && past.is_none() =>
         {
-            let starts =|logged: &[PerformedEntry], again: &[PerformedEntry]| logged.len() <= again.len() && json(&logged) == json(&&again[..logged.len()]);
+            let starts = |logged: &[PerformedEntry], again: &[PerformedEntry]| logged.len() <= again.len() && json(&logged) == json(&&again[..logged.len()]);
             let failure = |status: u16| status >= 500 || (status == 409 && e.starts_with(databases::UNMET));
             let less = id_matches
                 && entry.outputs.len() <= outputs.len()
@@ -2483,22 +2855,16 @@ fn rerun(
                 && starts(&entry.progress, &progress)
                 && steps.start
                 && (entry.kind != "request" || entry.status.is_none_or(|status| failure(status) || answered() == status));
-            match less {
-                true => Rerun::Skipped(format!("it failed, and run again it gets further than its entry says (a limit of the server's stopped it, or dropped what it did): {e}")),
-                false => Rerun::Differs(format!("{} (it failed, and its entry says other than what it does run again, not only less)", differs.join(", "))),
-            }
+            Rerun::Differs(format!("{} ({})", differs.join("; "), if less { SAYS_NO_PLACE } else { SAYS_OTHER }))
         }
-        false => Rerun::Differs(match delivered {
-            Some(why) => format!("{} ({why})", differs.join(", ")),
-            None => differs.join(", "),
-        }),
+        false => Rerun::Differs(differs.join("; ")),
     }
 }
 
 /// The limits a run is run again with, here and by `replay`: no clock or count of requests to
 /// stop it, and the most steps, fuel and memory any grant gives a round (`max_steps`,
-/// `max_fuel`, `max_memory`), so a run within its own runs again in full, and one stopped by its
-/// own gets further, as a run past its budget does.
+/// `max_fuel`, `max_memory`), so a run within its own runs again in full; one its own stopped is
+/// stopped again where its line says (`stopped`).
 pub(crate) fn rerun_limits() -> Limits {
     let ceilings = Limits::ceilings();
     Limits {
@@ -2527,23 +2893,27 @@ pub(crate) const KINDS: &[&str] = &["request", "trigger", "resume", "tick", "fil
 fn ill_formed(entry: &LogEntry, marks: &Marks) -> Option<String> {
     let kind = entry.kind.as_str();
     if !KINDS.contains(&kind) {
-        return Some(format!("its kind {kind:?} isn't one the server runs"));
+        return Some(format!("its record names the kind of run {kind:?}, which is not a kind the server runs"));
     }
     let request = kind == "request";
     match (&entry.method, &entry.url) {
         (Some(_), Some(_)) if request || kind == "websocket" => {}
         (None, None) if !request => {}
-        _ => return Some(format!("its method and URL aren't what a {kind}'s line says")),
+        _ => return Some(format!("what its record says of a method and URL is not what the server writes for a run of its kind ({kind})")),
     }
     match entry.status {
-        None if request => return Some("it is a request's, and says no status".into()),
-        Some(s) if kind == "trigger" && s < 500 => return Some(format!("an action's line says a status only when it failed, and it says {s}")),
-        Some(_) if !matches!(kind, "request" | "trigger" | "websocket") => return Some(format!("a {kind}'s line says no status, and it says one")),
+        None if request => return Some("the run is a request, and its record gives no status code, where the server writes one for every request".into()),
+        Some(s) if kind == "trigger" && s < 500 => {
+            return Some(format!("the run is an action, and its record gives the status code {s}, where the server writes one for an action only when it failed (500 or above)"));
+        }
+        Some(_) if !matches!(kind, "request" | "trigger" | "websocket") => {
+            return Some(format!("its record gives a status code, where the server writes none for a run of its kind ({kind})"));
+        }
         _ => {}
     }
     if let (true, Some(method), Some(url), Some(record)) = (request, &entry.method, &entry.url, &entry.request) {
         let Value::Record(fields) = marks.read(record, entry.escaped) else {
-            return Some("its request isn't a request's record".into());
+            return Some("the request in its record is not an object, and the server writes every request as one".into());
         };
         let Value::Text(url) = marks.read(&SValue::Text(url.clone()), entry.escaped) else { unreachable!("a text reads as a text") };
         let (path, query) = url.split_once('?').unwrap_or((&url, ""));
@@ -2554,40 +2924,50 @@ fn ill_formed(entry: &LogEntry, marks: &Marks) -> Option<String> {
         let marked = marks.carried(&Value::Text(url.clone())) || ["path", "query"].iter().any(|k| fields.get(*k).is_some_and(|v| marks.carried(v)));
         let differs = |k: &str| fields.get(k) != made.get(k);
         if differs("method") || (!marked && (differs("path") || differs("query"))) {
-            return Some("its request isn't the one its method and URL make".into());
+            return Some("the request in its record does not match the method and URL its record gives".into());
         }
     }
     // What it read from the world, each once, by a name the server writes (`durable::capability_named`).
     let mut read = BTreeSet::new();
     for (name, _) in &entry.sourced {
         if durable::capability_named(name).is_none() {
-            return Some(format!("it says it read {name}, which no run reads"));
+            return Some(format!("its record says the run read {name}, and no run reads anything by that name"));
         }
         if !read.insert(name) {
-            return Some(format!("it says it read {name} twice"));
+            return Some(format!("its record says the run read {name} twice, where the server records each such read once"));
         }
     }
     let mut held = true;
     entry.clone().values_mut(&mut |v| held &= SValue::from_core(&v.clone().into_core()) == *v);
     if !held {
-        return Some("a value in it isn't one a run holds (a record with a key twice, or out of order)".into());
+        return Some("a value in its record is not one a run can hold (an object with a key twice, or with its keys out of order)".into());
     }
     // What was delivered to the points it waited at is given to a resumed part (durable.rs).
     if !entry.events.is_empty() && kind != "resume" {
-        return Some("it says what was delivered to points it waited at, and it isn't a resumed part".into());
+        return Some("its record says what the run received where it waited, and only the record of a later part of a run says that".into());
     }
     if let Some(c) = &entry.commit {
         match (c.after, c.n) {
-            (Some(after), Some(n)) if after >= n => return Some(format!("its commit, {n}, isn't after the one it began after, {after}")),
-            (Some(_), _) if kind == "resume" => return Some("it is a resumed part, and its commit says it began after one".into()),
-            (None, _) if kind != "resume" => return Some("its commit doesn't say which it began after".into()),
-            (_, None) if entry.state_after.is_some() => return Some("it kept the state it left, and its commit isn't numbered".into()),
+            (Some(after), Some(n)) if after >= n => {
+                return Some(format!("its record numbers the run's commit {n}, which is not after commit {after}, the one it says the run began after"));
+            }
+            (Some(_), _) if kind == "resume" => {
+                return Some("its record is of a later part of a run, yet says the part began after a commit, which the server never says of a later part".into());
+            }
+            (None, _) if kind != "resume" => {
+                return Some("its record does not say which commit the run began after, which the server says of every run but a later part of a run".into());
+            }
+            (_, None) if entry.state_after.is_some() => {
+                return Some("its record keeps a copy of the state the run left but no number for the run's commit, and the server writes the two together".into());
+            }
             // Each commit counted names the state it left (`firing::keep_state`), kept or not.
-            (_, Some(_)) if entry.state_after.is_none() => return Some("its commit is numbered, and it names no state it left".into()),
+            (_, Some(_)) if entry.state_after.is_none() => {
+                return Some("its record numbers the run's commit but keeps no copy of the state the run left, and the server writes the two together".into());
+            }
             _ => {}
         }
     } else if entry.state_after.is_some() {
-        return Some("it kept the state it left, and says no commit".into());
+        return Some("its record keeps a copy of the state the run left but says nothing of a commit, and the server writes such a copy only with one".into());
     }
     None
 }
@@ -2637,6 +3017,134 @@ fn answered_as_said(entry: &LogEntry, first: Option<&Value>, derived: bool, mark
     made == *said
 }
 
+/// Whether `entry`'s status and answer are what the server keeps for a run a limit stopped,
+/// `said` its error's words (listeners.rs, deploy.rs, websockets.rs: `FiredRun::limit_said`):
+/// a route's caller, a person running its action and a WebSocket's block answered 500 with them
+/// (an action `null`, its caller told them), the answer withheld where it may be computed from a
+/// secret (`derived`), as a run's that finished is. Every other kind keeps neither (`ill_formed`).
+/// Or, `busy`, for one that failed at a claim whose key another run held: a route's caller
+/// answered 503 with its words, a block's told it failed (`websockets::BLOCK_FAILED`).
+fn answered_failed(entry: &LogEntry, said: &str, busy: bool, derived: bool) -> bool {
+    let told = |status: u16, words: &str| recorder::body_text(&data::DataResponse::json_error(status, words).body);
+    let (status, body) = match entry.kind.as_str() {
+        "request" if busy => (Some(503), Some(told(503, said))),
+        "request" => (Some(500), Some(told(500, said))),
+        "trigger" => (Some(500), Some(deploy::action_json(None).unwrap_or_default())),
+        "websocket" => (Some(500), (entry.route.as_deref().and_then(|r| r.rsplit(' ').next()) != Some("close")).then(|| told(500, if busy { websockets::BLOCK_FAILED } else { said }))),
+        _ => return true,
+    };
+    let body_as_said = entry.response_body == body || (derived && entry.response_body.as_deref() == Some(taint::WITHHELD));
+    entry.status == status && body_as_said
+}
+
+/// The limits a run's writes and sends are held to again (`firing::past_its_limits`): the server's
+/// own as they are, and each its deployment or its queue sets at the number its line keeps where
+/// its `dropped` names it, else at none (the export holds neither).
+struct Held {
+    files: permissions::FileLimits,
+    channels: channels::ChannelLimits,
+    /// A queue's largest message, its line's.
+    queue: Option<(String, u64)>,
+}
+
+impl Held {
+    fn of(dropped: Option<&recorder::LoggedDrop>) -> Held {
+        let named = |limit: &str| dropped.filter(|d| d.limit == limit).and_then(|d| d.max).unwrap_or(u64::MAX);
+        Held {
+            files: permissions::FileLimits { max_file_write_bytes: named("max_file_write_bytes"), max_files_per_run: named("max_files_per_run"), ..permissions::FileLimits::defaults() },
+            channels: channels::ChannelLimits { max_packs_per_run: named("max_packs_per_run"), max_pack_bytes: named("max_pack_bytes"), ..channels::ChannelLimits::defaults() },
+            queue: dropped.filter(|d| d.limit == "queue_largest").and_then(|d| Some((d.queue.clone()?, d.max?))),
+        }
+    }
+
+    fn largest(&self, queue: &str) -> Option<u64> {
+        Some(match &self.queue {
+            Some((q, most)) if q == queue => *most,
+            _ => u64::MAX,
+        })
+    }
+}
+
+/// How many files `entry`'s run read, as the server counts them toward `max_files_per_run`
+/// (`folders::Readable`): each read of its line that counts as one (`folders::reads_a_file`),
+/// refused or not, but one of a folder it wasn't granted (refused before it counts). A read whose
+/// request is withheld (`taint::withhold_read`) shows only which it was, by its fields; nothing
+/// answers it again, so its run isn't checked whatever this says.
+fn files_read(entry: &LogEntry) -> u64 {
+    let counts = |r: &recorder::LoggedRead| match r.request.clone().into_core() {
+        Value::Record(request) if r.withheld => request.contains_key("folder") && ["handle", "lines", "slice", "read"].iter().any(|k| request.contains_key(*k)),
+        Value::Record(request) => matches!(request.get("folder"), Some(Value::Text(_))) && folders::reads_a_file(&request),
+        _ => false,
+    };
+    entry.reads.iter().filter(|r| r.failed.as_ref().is_none_or(|f| f.kind != "not_granted") && counts(r)).count() as u64
+}
+
+/// Why Holon can't check a run the server dropped past `past`, if it can't: its deployment or its
+/// queue sets the limit, and the export holds neither, so its number is its line's; or the limit
+/// is the server's own, but the run did what one of those, checked before it
+/// (`firing::past_its_limits`), counts (`did`, run again: it wrote a file, a read was refused as
+/// one too many, it sent a pack, or a message went before this one to a queue), and may have been
+/// past that one first. The limit's words are the run's error as its record keeps it, which may be
+/// a record kept before they changed (`firing::Past::says`).
+fn unchecked_drop(past: &firing::Past, did: &[(Capability, Value)], entry: &LogEntry) -> Option<String> {
+    let error = entry.error.as_deref().filter(|e| past.says(e)).map_or_else(|| past.error(), str::to_string);
+    if !past.own {
+        return Some(format!("{DROPPED}, {PAST_UNHELD}: {error}"));
+    }
+    let wrote = did.iter().any(|(c, _)| matches!(c, Capability::FileWrite(_)));
+    let too_many = entry.reads.iter().any(|r| r.failed.as_ref().is_some_and(|f| f.kind == "too_many"));
+    let packs = did.iter().any(|(c, _)| matches!(c, Capability::ChannelSend(_)));
+    let before = past.limit == "queue_message" && past.after > 0;
+    (wrote || too_many || packs || before).then(|| format!("{DROPPED}, {PAST_OWN}: {error}"))
+}
+
+/// Why Holon can't check a part that waits, whose settled packs the server didn't send past `past`
+/// (its channel limits, its deployment's: or a pack with no JSON form, which its count may have
+/// come before).
+fn unchecked_parked(past: &firing::Past) -> String {
+    format!("{PARKED_DROPPED}, {}: {}", if past.own { PARKED_OWN } else { PARKED_UNHELD }, past.why)
+}
+
+/// Whether `entry`'s status and answer are what the server keeps for a run whose writes and sends
+/// it dropped past `past` (listeners.rs, deploy.rs, websockets.rs): a route's caller told that a
+/// file wasn't written or its packs were past its limits (500), or else answered as the run
+/// answers (`answered`, a mail or a queue's message dropped); a person running its action
+/// answered as it answers, its status a failure's; a WebSocket's block told it failed. Withheld
+/// where the answer may be computed from a secret (`derived`), as a run's that finished is.
+/// Every other kind keeps neither.
+fn answered_dropped(entry: &LogEntry, past: &firing::Past, first: Option<&Value>, answered: u16, derived: bool, marks: &Marks) -> bool {
+    let told = |words: &str| recorder::body_text(&data::DataResponse::json_error(500, words).body);
+    let withheld = || derived && entry.response_body.as_deref() == Some(taint::WITHHELD);
+    let said = |body: Option<String>| entry.response_body == body || withheld();
+    match entry.kind.as_str() {
+        "request" if past.said == folders::WRITE_FAILED => entry.status == Some(500) && said(Some(told(firing::Unwritten::File.told()))),
+        "request" if past.said == channels::SEND_FAILED => entry.status == Some(500) && said(Some(told(channels::PAST_LIMITS_TOLD))),
+        "request" => entry.status == Some(answered) && answered_as_said(entry, first, derived, marks),
+        // One that threw is answered its reason (its line's `uncaught`, withheld or not).
+        "trigger" => {
+            entry.status == Some(deploy::action_answer(first.cloned()).0.max(500))
+                && match &entry.uncaught {
+                    Some(r) if r == taint::WITHHELD => entry.response_body.as_deref() == Some(taint::WITHHELD),
+                    Some(r) => entry.response_body == Some(serde_json::json!({ "error": r }).to_string()),
+                    None => answered_as_said(entry, first, derived, marks),
+                }
+        }
+        "websocket" => entry.status == Some(500) && said((!made_none(entry)).then(|| told(websockets::BLOCK_FAILED))),
+        _ => true,
+    }
+}
+
+/// Where `entry`'s line says a key its run claimed was held by another run for longer than it may
+/// wait (`RunError::Busy`, its error in the words the server writes, not a run turned away before
+/// it began, `firing::TURNED_AWAY`): at the claim made before the calls of the round after the
+/// ones it records, the only place a run claims and the claim fails so (`run_rounds`), counted
+/// from its first claim, and the key.
+fn busy_at(entry: &LogEntry) -> Option<(usize, String)> {
+    let error = entry.error.as_deref()?;
+    let key = error.strip_prefix("busy: ")?.strip_suffix(" is held by another run")?;
+    (holon_host::RunError::Busy { key: key.to_string() }.message() == error).then(|| (entry.rounds.len(), key.to_string()))
+}
+
 /// Whether `entry`'s kind keeps no answer: a WebSocket's close block, and every kind but a
 /// request, an action and a WebSocket's.
 fn made_none(entry: &LogEntry) -> bool {
@@ -2660,7 +3168,7 @@ fn did_something(entry: &LogEntry) -> bool {
 /// What an entry of a run that didn't run comes to: nothing, if it says it did nothing.
 fn nothing_ran(entry: &LogEntry, why: &str) -> Rerun {
     match did_something(entry) {
-        true => Rerun::Differs(format!("{why}, and yet its entry says it did something")),
+        true => Rerun::Differs(format!("{why}, and yet its record says it did something")),
         false => Rerun::NothingRan(why.into()),
     }
 }
@@ -2763,13 +3271,20 @@ fn steps_of(
     };
     // Where a limit stopped it, the steps it took agree up to the first that gave nothing, where it
     // stopped. After it, each gave nothing (what the round was in the middle of, a step budget
-    // ending it), or they are the same steps (a module that ran out gave nothing, and the round
-    // went on without it: what they computed from it is less, not checked).
+    // ending it), or they are steps the run again takes too, in its order (a module that ran out
+    // gave nothing, and the round went on without it: what they computed from it is less, not
+    // checked). In its order, not at the same places: since stage 3 step 8 a read past the stop
+    // can fail on what it left missing (`xs.reduce(…)` on the list the module didn't give), and
+    // the round goes the failure's way to its answer, so the run again takes steps between them
+    // that the entry doesn't have. Less, never other: a step it says it took that the run again
+    // doesn't take, or takes in another order, still differs.
     let agreed = logged.iter().zip(again).take_while(|(l, a)| agrees(l, a)).count();
-    let same = |(l, a): (&recorder::NodeTiming, &recorder::NodeTiming)| l.path == a.path && l.round == a.round;
-    let after = || logged[agreed..].iter().zip(&again[agreed..]);
+    let within = || {
+        let mut taken = again[agreed..].iter();
+        logged[agreed..].iter().all(|l| taken.any(|a| l.path == a.path && l.round == a.round))
+    };
     let start = logged.len() <= again.len()
-        && (agreed == logged.len() || (nothing(&logged[agreed]) && (logged[agreed..].iter().all(nothing) || after().all(same))));
+        && (agreed == logged.len() || (nothing(&logged[agreed]) && (logged[agreed..].iter().all(nothing) || within())));
     Steps { whole: agreed == logged.len() && logged.len() == again.len(), start }
 }
 
@@ -2826,6 +3341,13 @@ struct Logged {
     /// steps, none for an event's.
     reached: BTreeMap<String, Option<String>>,
     marks: Marks,
+    /// Whether a node, run again, made a read its line doesn't record.
+    unrecorded: bool,
+    /// Where its line says a key it claimed was held by another run past its wait ([`busy_at`]):
+    /// the claim, counted from the run's first, and the key.
+    busy: Option<(usize, String)>,
+    /// How many claims the run made so far, run again.
+    claims: usize,
 }
 
 impl Logged {
@@ -2837,7 +3359,12 @@ impl Logged {
 
 impl Waits for Logged {
     fn read(&mut self, path: &[u32], request: &Value) -> Result<Option<Value>, String> {
-        let Some(at) = self.reads.iter().position(|(p, r, _)| p == path && r == request) else { return Ok(None) };
+        // The server records every read a run makes, once (`RunWaits::read`): one its line doesn't
+        // hold is one it leaves out, whatever the read answered (a key that wasn't there, say).
+        let Some(at) = self.reads.iter().position(|(p, r, _)| p == path && r == request) else {
+            self.unrecorded = true;
+            return Ok(None);
+        };
         if let Some(asked) = self.asked.get_mut(at) {
             *asked = true;
         }
@@ -2855,6 +3382,17 @@ impl Waits for Logged {
     }
     fn token(&mut self, name: &str) -> String {
         self.marks.of("token", name)
+    }
+    fn claim(&mut self) -> Claim {
+        let at = self.claims;
+        self.claims += 1;
+        match &self.busy {
+            Some((claim, key)) if *claim == at => Claim::Busy { key: key.clone() },
+            _ => Claim::Held,
+        }
+    }
+    fn all_made(&self) -> bool {
+        !self.unasked() && self.events.keys().all(|name| self.reached.contains_key(name))
     }
 }
 
@@ -3039,7 +3577,8 @@ impl Observer for Asserting {
         self.timer.failed(path, reason)
     }
     fn asserted(&mut self, path: &[u32], unit: &holon_core::Unit, inputs: &[Option<&Value>]) -> Option<Vec<Option<Value>>> {
-        // A pure leaf that can fail takes its reach last (core's `given_nothing`, S2): only
+        // A pure leaf that can fail takes its reach last (core's `given_nothing`, S2; a read of a
+        // part and a comparison too, stage 3 steps 4 and 5: `pure_and_reached`): only
         // whether it arrived is read, never its value (with no reviver, which is handed it). So
         // what it carries (the request record, a secret's mark in it) isn't what the step was
         // fed: it is held as `true`, which computes the same.
@@ -3049,7 +3588,7 @@ impl Observer for Asserting {
             // A read of the host's takes its reach too (S2 step 4): whether it was reached, never
             // what reached it.
             holon_core::UnitBody::Primitive { name }
-                if ((holon_core::given_nothing(name).is_some() && !holon_core::tied_as_a_call(name, &unit.params)) || holon_core::is_read(name))
+                if ((holon_core::pure_and_reached(name) && !holon_core::tied_as_a_call(name, &unit.params)) || holon_core::is_read(name))
                     && unit.inputs.last().is_some_and(|p| p.name == holon_core::TRIGGER)
                     && inputs.len() == unit.inputs.len()
                     && inputs.last().is_some_and(Option::is_some) =>
@@ -3610,7 +4149,8 @@ pub(crate) fn keys_to_change(data: Option<&str>, root_key: Option<&str>) -> Resu
 fn keys_json(data: Option<&str>) -> Result<PathBuf, String> {
     let data = match data {
         Some(d) => PathBuf::from(d),
-        None => crate::migrate::data_folder(&crate::local::holon_home().ok_or("no home folder (USERPROFILE or HOME), and no HOLON_HOME")?),
+        // Only verify comes here: every other caller names the folder.
+        None => crate::migrate::data_folder(&crate::local::holon_home().ok_or("it is sealed under a server's keys, and with no home folder (USERPROFILE or HOME) and no HOLON_HOME there is no data folder to look in: pass --data with the data folder it came from (and --root-key where its root key is)")?),
     };
     let keys = data.join("keys.json");
     if !keys.exists() {
@@ -3621,8 +4161,9 @@ fn keys_json(data: Option<&str>) -> Result<PathBuf, String> {
 
 /// `holon verify <export.json> [--head <hex>] [--files DIR] [--data DIR] [--root-key SOURCE]`:
 /// check an export, say what was found, and exit 0 only if it checks, every run in it run again
-/// and every run's state checked; 3 if nothing in it fails, but some runs couldn't be run again or
-/// some states couldn't be checked; 1 if anything doesn't check.
+/// and every run's state checked; 3 if nothing in it fails, but some runs couldn't be run again,
+/// some states couldn't be checked, or some runs were given up when the deployment was removed; 1
+/// if anything doesn't check.
 pub(crate) fn run(args: &[String]) -> i32 {
     let mut file = None;
     let mut head = None;
@@ -3663,14 +4204,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     };
     if export.export != FORMAT {
-        eprintln!("holon verify: {file} isn't a run export this holon reads ({:?}, not {FORMAT:?})", export.export);
+        eprintln!("holon verify: {file} is not a run export this Holon reads: it says it is {:?}, and this Holon reads {FORMAT:?}; check it with the Holon that exported it", export.export);
         return 2;
     }
     let files = match dir.as_deref().map(|d| folders::files_in(Path::new(d))) {
         None => BTreeMap::new(),
         Some(Ok(files)) => files,
         Some(Err(e)) => {
-            eprintln!("holon verify: can't read the files: {e}");
+            eprintln!("holon verify: can't read the files given with --files: {e}");
             return 2;
         }
     };
@@ -3685,17 +4226,20 @@ pub(crate) fn run(args: &[String]) -> i32 {
 
 const USAGE: &str = "usage: holon verify <export.json> [--head HEX] [--files DIR] [--data DIR] [--root-key SOURCE]
 
-  Checks a deployment's exported runs (holon export), offline: that its run log's hash chain is
-  unbroken, that every unit is what its hash says, and that every run, run again from its log
-  entry, produces what the log says it did. Exits 0 when it all checks, 1 when anything doesn't,
-  3 when nothing fails but not everything was checked: some runs couldn't be run again, or some
-  runs' states couldn't be checked (it says which, and why), 2 when it can't read the export.
+  Checks a deployment's exported runs (holon export), offline: that the chain of its runs'
+  records is unbroken, that every version of the flow that ran (and each part of one) is what
+  its fingerprint says, and that every run, run again from its record, does what its record
+  says. Exits 0 when it all checks, 1 when anything doesn't, 3 when nothing fails but not
+  everything was checked: some runs couldn't be run again, some runs' states couldn't be
+  checked, or some runs were given up when the deployment was removed (it says which, and why),
+  2 when it can't read the export.
 
   --head HEX               a head a witness holds: check it is in the export, so no run in the
-                           export, from its oldest up to that head, was changed or removed
-                           (of runs a trimmed log no longer holds, it says nothing)
-  --files DIR              where the files the runs read are, for those whose log keeps only
-                           their hashes: each is found by its hash, wherever it is under DIR
+                           export, from its oldest up to that head, was changed or removed (it
+                           says nothing of older runs that were trimmed)
+  --files DIR              where the files the runs read are, for those whose records keep only
+                           their fingerprints: each is found by its fingerprint, wherever it is
+                           under DIR
   --data DIR               for an export the server keeps sealed (a backup's archive, a removed
                            deployment's records): the data folder whose keys.json sealed it. If
                            not given: the copy of keys.json a backup folder keeps beside its
@@ -3714,29 +4258,41 @@ examples:
 
 /// What a report says, in a few lines.
 pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
+    // No text from the export reaches the report as it is (`shown`).
+    let r = &r.shown();
+    let head = head.map(shown);
+    let head = head.as_deref();
     let short = |h: &str| h.get(..12).unwrap_or(h).to_string();
     let mut out = String::new();
+    // One run, or several: `1 run, run 5`, `42 runs, runs 1 to 42`.
     let span = match (r.first, r.last) {
+        (Some(a), Some(b)) if a == b => format!(", run {a}"),
         (Some(a), Some(b)) => format!(", runs {a} to {b}"),
         _ => String::new(),
     };
-    out += &format!("{}: {} runs{span}\n", r.deployment, r.runs);
+    out += &format!("{}: {} run{}{span}\n", r.deployment, r.runs, if r.runs == 1 { "" } else { "s" });
 
     let mut chain = if r.breaks.is_empty() {
         "chain: unbroken".to_string()
     } else {
-        format!("chain: BROKEN at run {}: changed, removed or inserted outside holon", list(&r.breaks))
+        let (runs, more) = runs_named(&r.breaks);
+        let whose = if more { "the record of each" } else { "its record" };
+        format!("chain: BROKEN at {runs}: {whose} does not name the fingerprint of the one before it, so records were changed, removed or inserted outside Holon")
     };
     if r.trimmed && r.runs == 1 {
-        chain += &format!(" (run {} alone: the line before it hashes to {}, which only the log has)", r.first.unwrap_or(0), short(&r.after));
+        chain += &format!(" (run {} alone: its record follows a record with the fingerprint {}, which the export does not hold)", r.first.unwrap_or(0), short(&r.after));
     } else if r.trimmed && r.given_up.iter().any(|g| Some(g.to.saturating_add(1)) == r.first) {
-        chain += &format!(" (from run {}; the runs just before it were given up, as said below)", r.first.unwrap_or(0));
+        chain += &format!(" (the export begins at run {}; the runs just before it were given up, as said below)", r.first.unwrap_or(0));
     } else if r.trimmed {
-        chain += &format!(" (from run {}; older runs were trimmed)", r.first.unwrap_or(0));
+        chain += &format!(" (the export begins at run {}; older runs were trimmed)", r.first.unwrap_or(0));
     }
     out += &format!("  {chain}\n");
+    // A label in the singular for one item (the owner's answer, "Yes, singular").
     if !r.bad_lines.is_empty() {
-        out += &format!("  lines {} AREN'T RUNS: changed into something else\n", list(&r.bad_lines));
+        out += &match named("line", &r.bad_lines) {
+            (line, false) => format!("  {line} ISN'T A RUN: it cannot be read as a run's record, so it was changed into something else\n"),
+            (lines, true) => format!("  {lines} AREN'T RUNS: they cannot be read as runs' records, so they were changed into something else\n"),
+        };
     }
     for (seq, why) in &r.malformed {
         out += &format!("  run {seq} ISN'T A LINE THE SERVER WRITES: {why}\n");
@@ -3748,65 +4304,77 @@ pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
     };
     if !r.lost.is_empty() {
         let (runs, one) = spans(&r.lost);
-        out += &format!(
-            "  {} {runs} {} in the file: the server couldn't write {}, and the line after says so\n",
-            if one { "run" } else { "runs" },
-            if one { "isn't" } else { "aren't" },
-            if one { "its line" } else { "their lines" }
-        );
+        out += &match (one, r.lost.len()) {
+            (true, _) => format!("  run {runs} is not in the export: the server could not write its record, and the record after it says so\n"),
+            (false, 1) => format!("  runs {runs} are not in the export: the server could not write their records, and the record after them says so\n"),
+            _ => format!("  runs {runs} are not in the export: the server could not write their records, and the record after each stretch says so\n"),
+        };
     }
     if !r.gaps.is_empty() {
         let (runs, one) = spans(&r.gaps);
-        out += &format!(
-            "  {} {runs} MISSING: not in the file, and no line says the server couldn't write {} (removed, and the lines after chained again)\n",
-            if one { "run" } else { "runs" },
-            if one { "it" } else { "them" }
-        );
+        out += &if one {
+            format!("  run {runs} MISSING: no record says the server could not write it, so it was removed and the records after it chained again\n")
+        } else {
+            format!("  runs {runs} MISSING: no record says the server could not write them, so they were removed and the records after them chained again\n")
+        };
     }
     // Runs given up removing the deployment, on an admin's word, as its sealed records say.
     for g in &r.given_up {
         let (runs, one) = spans(&[(g.from, g.to)]);
         let by = g.by.as_deref().map(|b| format!(" by {b}")).unwrap_or_default();
         let at = crate::engines::time_text(g.at_ms as i64 * 1_000);
-        out += &format!(
-            "  {} {runs} GIVEN UP when the deployment was removed{by} at {at}: {} couldn't be read, and {} not checked\n",
-            if one { "run" } else { "runs" },
-            if one { "it" } else { "they" },
-            if one { "is" } else { "are" }
-        );
+        out += &if one {
+            format!("  run {runs} GIVEN UP when the deployment was removed{by} at {at}: the server could not read its record, so Holon cannot check it\n")
+        } else {
+            format!("  runs {runs} GIVEN UP when the deployment was removed{by} at {at}: the server could not read their records, so Holon cannot check them\n")
+        };
     }
     if !r.given_up_unmatched.is_empty() {
         let (runs, one) = spans(&r.given_up_unmatched);
-        out += &format!("  {} {runs} SAID GIVEN UP, but not where runs are missing: the export was changed\n", if one { "run" } else { "runs" });
+        let (runs, these) = if one { (format!("run {runs}"), "this run is") } else { (format!("runs {runs}"), "these runs are") };
+        out += &format!(
+            "  {runs} SAID GIVEN UP: {these} not where runs are missing, and the server names as given up only runs it left out, so the export was changed\n"
+        );
     }
     if r.given_up_unsealed {
-        out += "  it names runs given up, and isn't sealed: none taken, as only the server's sealed records give runs up (check the sealed file, with --data)\n";
+        out += "  the export names runs as given up but is not sealed, and only the server's sealed records give runs up, so Holon takes none as given up: check the sealed file instead, with --data\n";
     }
     out += &if r.head_matches {
-        format!("  head: {} is the newest run's\n", short(&r.head))
+        format!("  head: {} is the fingerprint of the newest run's record, as the export says\n", short(&r.head))
     } else {
-        "  head: DOESN'T MATCH the newest run: the export was changed\n".to_string()
+        "  head: DOESN'T MATCH the newest run: the export's head is not the fingerprint of that run's record, so the export was changed\n".to_string()
     };
     if r.events > 0 || !r.event_breaks.is_empty() || !r.bad_event_lines.is_empty() {
-        out += &if !r.event_breaks.is_empty() {
-            format!("  events: {}, chain BROKEN at event {}: changed, removed or inserted outside holon\n", r.events, list(&r.event_breaks))
+        out += &if r.event_breaks.is_empty() {
+            format!("  events: {}, chain unbroken from the first event\n", r.events)
         } else {
-            format!("  events: {}, chain unbroken from the first\n", r.events)
+            let (events, more) = named("event", &r.event_breaks);
+            let whose = if more { "each" } else { "the event" };
+            format!(
+                "  events: {}, chain BROKEN at {events}: {whose} does not name the fingerprint of the one before it, so events were changed, removed or inserted outside Holon\n",
+                r.events
+            )
         };
         if !r.bad_event_lines.is_empty() {
-            out += &format!("  event lines {} aren't events (cut short by a crash, or changed)\n", list(&r.bad_event_lines));
+            out += &match named("event line", &r.bad_event_lines) {
+                (line, false) => format!("  {line} is not an event: a crash cut it short, or it was changed\n"),
+                (lines, true) => format!("  {lines} are not events: a crash cut them short, or they were changed\n"),
+            };
         }
         for (from, to) in &r.events_lost {
-            let which = if from == to { format!("event {from} isn't") } else { format!("events {from} to {to} aren't") };
-            out += &format!("  {which} in the file: the server couldn't write it, and the event after says so\n");
+            let (which, them) = if from == to { (format!("event {from} is not"), "it") } else { (format!("events {from} to {to} are not"), "them") };
+            out += &format!("  {which} in the export: the server could not write {them}, and the event after says so\n");
         }
         for (from, to) in &r.event_gaps {
-            let which = if from == to { format!("event {from} is") } else { format!("events {from} to {to} are") };
-            out += &format!("  {which} MISSING, and no event says the server lost it: removed outside holon\n");
+            out += &if from == to {
+                format!("  event {from} is MISSING: no event says the server could not write it, so it was removed outside Holon\n")
+            } else {
+                format!("  events {from} to {to} are MISSING: no event says the server could not write them, so they were removed outside Holon\n")
+            };
         }
     }
     if !r.events_head_matches {
-        out += "  events head: DOESN'T MATCH the newest event: the export was changed\n";
+        out += "  events head: DOESN'T MATCH the newest event: the export's events head is not the fingerprint of that event, so the export was changed\n";
     }
     match (r.witnessed_event, head) {
         (Some(seq), Some(h)) if r.event_breaks.iter().any(|b| *b <= seq) => {
@@ -3819,7 +4387,7 @@ pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
     // only the runs here can be checked against it: what it proves is named from the oldest of
     // them, and a log trimmed to its newest runs says nothing of the ones before.
     let from = r.first.unwrap_or(0);
-    let older = if r.trimmed { " (older runs were trimmed: it says nothing of them)" } else { "" };
+    let older = if r.trimmed { " (older runs were trimmed, and the witnessed head says nothing of them)" } else { "" };
     match (&r.witnessed, head) {
         (Some(None), Some(_)) if r.witnessed_event.is_some() => {}
         (Some(Some(seq)), Some(h)) if r.breaks.iter().any(|b| b <= seq) => {
@@ -3829,19 +4397,27 @@ pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
         (Some(Some(seq)), Some(h)) => out += &format!("  witnessed head {}: run {seq}, so no run from {from} to {seq} was changed or removed{older}\n", short(h)),
         (Some(None), Some(h)) => {
             out += &format!(
-                "  witnessed head {}: NOT FOUND: a run up to it was changed or removed, or it is older than the oldest run here\n",
+                "  witnessed head {}: NOT FOUND: a run up to the witnessed head was changed or removed, or that head is older than the oldest run in the export\n",
                 short(h)
             )
         }
         _ => {}
     }
-    // What no run again can make, which only the chain holds: a witnessed head holds it too.
+    // What no run again can make, which only the chain holds: a witnessed head holds them too.
     if head.is_none() && r.runs > 0 {
         let said: Vec<&str> = NOT_HELD.iter().map(|(_, said)| *said).collect();
-        out += &format!("  held by the chain alone, not by running each run again (a witnessed head holds it too): {}\n", said.join(", "));
+        out += &format!(
+            "  held by the chain alone, not by running each run again (a witnessed head holds them too: give one with --head): of each run, {}\n",
+            said.join(", ")
+        );
     }
     if !r.bad_units.is_empty() {
-        out += &format!("  units: {} DON'T MATCH their hash\n", r.bad_units.iter().map(|u| short(u)).collect::<Vec<_>>().join(", "));
+        let units = r.bad_units.iter().map(|u| short(u)).collect::<Vec<_>>().join(", ");
+        out += &if r.bad_units.len() == 1 {
+            format!("  units: {units} DOESN'T MATCH: the export keeps under this fingerprint a version of the flow that ran, or a part of one, that cannot be read or has another fingerprint\n")
+        } else {
+            format!("  units: {units} DON'T MATCH: the export keeps under each of these fingerprints a version of the flow that ran, or a part of one, that cannot be read or has another fingerprint\n")
+        };
     }
 
     let matched = r.reruns.iter().filter(|(_, x)| *x == Rerun::Matched).count();
@@ -3857,17 +4433,20 @@ pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
     // A run that matched with a step taken from the log matched given that step: the line that
     // says it matched says so, and the lines after name each such step.
     let on_trust = r.reruns.iter().filter(|(seq, x)| *x == Rerun::Matched && r.given.contains_key(seq)).count();
-    out += &format!("  re-ran {matched} runs: each produced what its log entry says");
+    // The count is of the runs that matched, not of all run again.
+    out += &if matched == 1 { "  1 run, run again, did what its record says".to_string() } else { format!("  {matched} runs, run again, did what their records say") };
     out += &match on_trust {
         0 => "\n".to_string(),
-        n => format!(", {n} of them given what the log kept for a step (named below)\n"),
+        _ if matched == 1 => ", using what the record kept for a step, not computed again (named below)\n".to_string(),
+        n => format!(", {n} of them using what the record kept for a step, not computed again (named below)\n"),
     };
     if !r.given.is_empty() {
         let seqs: Vec<u64> = r.given.keys().copied().collect();
         let nodes: usize = r.given.values().map(Vec::len).sum();
+        let (runs, more) = runs_named(&seqs);
         out += &format!(
-            "  {} checked given what the log kept for {nodes} node{} fed a secret, a token or a tainted value (not computed again):\n",
-            count_of(&seqs),
+            "  {runs} {} checked using what the record kept for {nodes} step{} fed a secret, a token or another value the record does not hold (not computed again):\n",
+            if more { "were" } else { "was" },
             if nodes == 1 { "" } else { "s" }
         );
         // By leaf and what it was fed: how many nodes, in which runs.
@@ -3882,97 +4461,153 @@ pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
             }
         }
         for ((leaf, fed), (nodes, seqs)) in &steps {
-            out += &format!("    {leaf} fed {fed}: {nodes} node{} in {}, as recorded\n", if *nodes == 1 { "" } else { "s" }, count_of(seqs));
+            out += &format!("    {leaf} fed {fed}: {nodes} step{} in {}, taken as recorded\n", if *nodes == 1 { "" } else { "s" }, runs_named(seqs).0);
         }
     }
     if !r.called_out.is_empty() {
         out += &format!(
-            "  {} called out: what each call was answered is as recorded, held by the chain alone (and a witnessed head)\n",
-            count_of(&r.called_out)
+            "  {} called out: the answer each call got is taken as recorded, held by the chain alone (and a witnessed head)\n",
+            runs_named(&r.called_out).0
         );
     }
     if !r.ids_given.is_empty() {
+        let (runs, more) = runs_named(&r.ids_given);
+        let (were, whose) = if more { ("were", "each run's") } else { ("was", "the run's") };
         out += &format!(
-            "  {} checked given the run id the log kept (it hashed a value the run found only as it went, as it was: a resume token, a guarded value a call answered or a row held, or a text computed from a secret, a piece of one a far side sent back among them; not computed again)\n",
-            count_of(&r.ids_given)
+            "  {runs} {were} checked using {whose} id in its record, not made again from what started the run: that held a value found only as the run went, which the record does not hold (a resume token, a guarded value a call answered or a row held, or a text computed from a secret, a piece of one a host sent back among them)\n"
         );
     }
     for (why, seqs) in &not {
-        out += &format!("  not re-run ({}): {why}\n", count_of(seqs));
+        out += &format!("  {}\n", failed_to_check(seqs, why));
     }
+    // Each reason is said of one run: before several, "each of" (`failed_to_check_state` too).
     for (why, seqs) in &nothing {
-        out += &format!("  nothing to run again ({}): {why}\n", count_of(seqs));
+        let (runs, more) = runs_named(seqs);
+        out += &format!("  nothing to run again for {}{runs}: {why}\n", if more { "each of " } else { "" });
     }
     for (seq, x) in &r.reruns {
         if let Rerun::Differs(what) = x {
             out += &format!("  run {seq} DIFFERS: {what}\n");
         }
     }
+    // "The version's approval": that of the version of the flow that ran, which shows where it
+    // sends each secret (`sent_secrets`).
     if r.secret_requests > 0 && r.secrets_outside.is_empty() {
-        out += &format!(
-            "  secrets: {} outbound request{} carried one, each to a host its approval shows it going to\n",
-            r.secret_requests,
-            if r.secret_requests == 1 { "" } else { "s" }
-        );
+        out += &if r.secret_requests == 1 {
+            "  secrets: 1 outbound request carried a secret, and went to a host the version's approval shows that secret going to\n".to_string()
+        } else {
+            format!("  secrets: {} outbound requests carried a secret, each to a host the version's approval shows that secret going to\n", r.secret_requests)
+        };
     }
     for (seq, name, host) in &r.secrets_outside {
-        out += &format!("  run {seq} SENT the secret {name:?} to {host}, where its approval doesn't show it going\n");
+        out += &format!("  run {seq} SENT the secret {name:?} to {host}, where the version's approval does not show it going\n");
     }
     if r.token_requests > 0 && r.tokens_outside.is_empty() {
-        out += &format!(
-            "  tokens: {} outbound request{} carried what a call answered to a secret, each to a host its approval shows that going to\n",
-            r.token_requests,
-            if r.token_requests == 1 { "" } else { "s" }
-        );
+        out += &if r.token_requests == 1 {
+            "  tokens: 1 outbound request carried what a call answered to a secret, and went to a host the version's approval shows what is answered to that secret going to\n".to_string()
+        } else {
+            format!(
+                "  tokens: {} outbound requests carried what a call answered to a secret, each to a host the version's approval shows what is answered to that secret going to\n",
+                r.token_requests
+            )
+        };
     }
     for (seq, name, host) in &r.tokens_outside {
-        out += &format!("  run {seq} SENT a token ({name}) to {host}, where its approval doesn't show what is answered to its secret going\n");
+        out += &format!("  run {seq} SENT a token ({name}) to {host}, where the version's approval does not show what is answered to its secret going\n");
     }
     if let Some(s) = &r.states {
         let mut how = Vec::new();
-        if !s.beside.is_empty() {
-            how.push(format!("{} of them beside another run, from a state a run before or beside them left or began with", s.beside.len()));
+        match s.beside.len() {
+            0 => {}
+            1 => how.push("1 of them ran beside another run, and began from a state a run before or beside it left or began with".to_string()),
+            n => how.push(format!("{n} of them ran beside another run, and began from a state a run before or beside them left or began with")),
         }
         if !s.restored.is_empty() {
-            how.push(format!("{} of them after a restore, from the state it put back", s.restored.len()));
+            how.push(format!("{} of them began after a restore, from the state the restore put back", s.restored.len()));
         }
         let beside = if how.is_empty() { String::new() } else { format!(" ({})", how.join("; ")) };
-        let fresh = match s.fresh.len() {
-            0 => String::new(),
-            1 => format!("run {} began from nothing, as a log's first does; ", s.fresh[0]),
-            _ => format!("{} began from nothing, as a log's first does; ", count_of(&s.fresh)),
+        let fresh = if s.fresh.is_empty() { String::new() } else { format!("{} began from nothing, as a deployment's first run does; ", runs_named(&s.fresh).0) };
+        let began = match s.began.len() {
+            1 => "1 run began from the state the run before it left".to_string(),
+            n => format!("{n} runs began from the state the run before them left"),
         };
-        out += &format!(
-            "  state: {fresh}{} runs began from the state the run before them left{beside}, {} left what their writes make of the one they began with\n",
-            s.began.len(),
-            s.left.len()
-        );
+        let left = match s.left.len() {
+            1 => "1 left what its writes make of the state it began with".to_string(),
+            n => format!("{n} left what their writes make of the state they began with"),
+        };
+        out += &format!("  state: {fresh}{began}{beside}, and {left}\n");
         for (why, seqs) in &s.unchecked {
-            out += &format!("  state not checked ({}), {why}\n", count_of(seqs));
+            out += &format!("  {}\n", failed_to_check_state(seqs, why));
         }
         for (seq, how) in &s.breaks {
             out += &format!("  run {seq}'s state DOESN'T FOLLOW: {how}\n");
         }
     }
-    out += match (r.ok(), r.all_run_again(), r.complete()) {
-        (false, _, _) => "FAILED\n",
-        (true, false, false) if r.states.as_ref().is_some_and(|s| !s.unchecked.is_empty()) => {
-            "INCOMPLETE: nothing here fails, but not every run was run again, nor every run's state checked (said above)\n"
-        }
-        (true, false, _) => "INCOMPLETE: nothing here fails, but not every run was run again (said above)\n",
-        (true, true, false) => "INCOMPLETE: nothing here fails, but not every run's state was checked (said above)\n",
-        (true, true, true) => "ok\n",
+    out += match (r.ok(), r.complete()) {
+        (false, _) => "FAILED\n",
+        (true, false) => INCOMPLETE,
+        (true, true) => "ok\n",
     };
     // What ok may mean of a run that called out, said where it can't be missed.
     if r.ok() && !r.called_out.is_empty() {
-        out += &format!("  ({} called out: what their calls were answered is the log's say-so, held by the chain)\n", count_of(&r.called_out));
+        out += &format!("  ({} called out: the answers the calls got are the record's say-so, held by the chain)\n", runs_named(&r.called_out).0);
     }
     out
 }
 
-fn count_of(seqs: &[u64]) -> String {
-    let n = seqs.len();
-    format!("{n} run{}: {}", if n == 1 { "" } else { "s" }, list(seqs))
+// What the report says of what it couldn't check: the owner's words (relayed 2026-12-27: the
+// shape "Yes, that shape", the closing line "Yes, that line", the state "Yes, same wording").
+// Each reason says "it" or "its" of one run, wherever it is made; here the runs are put in.
+
+/// The last line of a report where nothing fails and not all of it was checked (exit 3).
+pub(crate) const INCOMPLETE: &str = "INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)\n";
+
+/// What starts a line saying what wasn't checked.
+pub(crate) const FAILED_TO_CHECK: &str = "Failed to check";
+
+/// The runs `seqs`, as the subject of a sentence: `run 4`, `runs 3, 5 and 9`, `14 runs (3, 5,
+/// 9, …)`; and whether there is more than one.
+fn runs_named(seqs: &[u64]) -> (String, bool) {
+    named("run", seqs)
+}
+
+/// Items of one kind (`noun`, a run, a line, an event), as runs are named ([`runs_named`]):
+/// `line 3`, `lines 3 and 7`, `14 lines (3, 4, …)`; and whether there is more than one.
+fn named<T: std::fmt::Display>(noun: &str, items: &[T]) -> (String, bool) {
+    match items {
+        [one] => (format!("{noun} {one}"), false),
+        [first @ .., last] if items.len() <= 10 => (format!("{noun}s {} and {last}", list(first)), true),
+        _ => (format!("{} {noun}s ({})", items.len(), list(items)), true),
+    }
+}
+
+/// `why` (of one run: "it read …", "it was sent a request body …"), said of the runs `seqs`.
+fn said_of(seqs: &[u64], why: &str) -> String {
+    let (runs, more) = runs_named(seqs);
+    match () {
+        _ if more && why.starts_with("it was ") => format!("{runs} were {}", &why["it was ".len()..]),
+        _ if why.starts_with("it ") => format!("{runs} {}", &why["it ".len()..]),
+        _ if why.starts_with("its ") => format!("{runs}'s {}", &why["its ".len()..]),
+        _ => format!("{runs}: {why}"),
+    }
+}
+
+/// A run or runs not run again, and why: `Failed to check: run 4 read notes.txt, …`.
+fn failed_to_check(seqs: &[u64], why: &str) -> String {
+    format!("{FAILED_TO_CHECK}: {}", said_of(seqs, why))
+}
+
+/// A part of the state of a run or runs not checked, and why (`where it began: …`, `what it left:
+/// …`): `Failed to check where run 12 began: …`. Each reason is written of one run, so several
+/// runs are each of them: `Failed to check where each of runs 3 and 5 began: …`.
+fn failed_to_check_state(seqs: &[u64], why: &str) -> String {
+    let (runs, more) = runs_named(seqs);
+    let each = if more { "each of " } else { "" };
+    match (why.strip_prefix("where it began: "), why.strip_prefix("what it left: ")) {
+        (Some(rest), _) => format!("{FAILED_TO_CHECK} where {each}{runs} began: {rest}"),
+        (_, Some(rest)) => format!("{FAILED_TO_CHECK} what {each}{runs} left: {rest}"),
+        _ => format!("{FAILED_TO_CHECK} the state of {runs}: {why}"),
+    }
 }
 
 fn list<T: std::fmt::Display>(items: &[T]) -> String {
@@ -4182,6 +4817,41 @@ examples:
 mod tests {
     use super::*;
 
+    /// Guards: what the report couldn't check is said in the owner's shape (relayed 2026-12-27):
+    /// `Failed to check: run 4 …` for one run, `runs 3, 5 and 9 …` for up to ten, `14 runs (3, 5,
+    /// …)` for more, each reason's "it", "its" and "it was" said of them; a state's as `Failed to
+    /// check where run 12 began: …` or `what run 12 left: …`, and of several runs `where each of
+    /// runs 3 and 5 began: …`, as its reason is written of one run.
+    /// Why: each reason is made where its check is, saying "it" of one run; only this puts the
+    /// runs in, so a reason made anywhere reads as the others do.
+    /// If it fails: `runs_named`, `said_of` or `failed_to_check_state` no longer give the shape.
+    #[test]
+    fn what_wasnt_checked_is_said_of_its_runs_in_one_shape() {
+        let read = "it read notes.txt, whose text the export does not hold";
+        assert_eq!(failed_to_check(&[4], read), "Failed to check: run 4 read notes.txt, whose text the export does not hold");
+        assert_eq!(failed_to_check(&[3, 5, 9], read), "Failed to check: runs 3, 5 and 9 read notes.txt, whose text the export does not hold");
+        let many: Vec<u64> = (1..=14).collect();
+        assert_eq!(failed_to_check(&many, read), "Failed to check: 14 runs (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, …) read notes.txt, whose text the export does not hold");
+        let recorded = "it was recorded by Holon 0.2.0 (record format 2); this Holon checks format 1; check the export with Holon 0.2.0";
+        assert_eq!(failed_to_check(&[7], recorded), "Failed to check: run 7 was recorded by Holon 0.2.0 (record format 2); this Holon checks format 1; check the export with Holon 0.2.0");
+        assert_eq!(failed_to_check(&[7, 8], recorded), "Failed to check: runs 7 and 8 were recorded by Holon 0.2.0 (record format 2); this Holon checks format 1; check the export with Holon 0.2.0");
+        let sent = "it was sent a request body of 70000 bytes, of which the export holds only the fingerprint";
+        assert_eq!(failed_to_check(&[3, 5], sent), "Failed to check: runs 3 and 5 were sent a request body of 70000 bytes, of which the export holds only the fingerprint");
+        // Each skipped reason begins "it" and a verb in the past ("it read", "it made", "it used",
+        // "it stored", "it answered", "it tried", "it crashed", "it went", "it began", "it was"),
+        // which several runs take as they are; none "it is" or "it has". One that began "its"
+        // would read "run 4's".
+        assert_eq!(
+            failed_to_check(&[3, 5], "it crashed, and the record keeps nothing done before the crash (the record's error: boom)"),
+            "Failed to check: runs 3 and 5 crashed, and the record keeps nothing done before the crash (the record's error: boom)"
+        );
+        assert_eq!(failed_to_check(&[3, 5], "it computed a number from the secret api_key: x"), "Failed to check: runs 3 and 5 computed a number from the secret api_key: x");
+        assert_eq!(failed_to_check(&[4], "its step `hash` computed a number"), "Failed to check: run 4's step `hash` computed a number");
+        assert_eq!(failed_to_check_state(&[12], NONE_BEFORE), format!("Failed to check where run 12 began: {}", &NONE_BEFORE["where it began: ".len()..]));
+        assert_eq!(failed_to_check_state(&[3, 5], LOST_AT_START), format!("Failed to check what each of runs 3 and 5 left: {}", &LOST_AT_START["what it left: ".len()..]));
+        assert_eq!(failed_to_check_state(&[3, 5], NONE_BEFORE), format!("Failed to check where each of runs 3 and 5 began: {}", &NONE_BEFORE["where it began: ".len()..]));
+    }
+
     /// Guards: the command line reference says what `holon verify --help` says a witnessed head
     /// proves, and what it doesn't.
     /// Why: the two were written apart; the reference said only that the head is in the export,
@@ -4225,28 +4895,28 @@ mod tests {
         let rows: Vec<(&str, LogEntry, Vec<&str>, Option<&str>)> = vec![
             ("no mark at all", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec!["plain"], None),
             ("marks that read as the list does", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "Bearer ‹secret:k v2 #aaaaaaaa›"], None),
-            ("a mark of the given version with another fingerprint", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "‹secret:k v2 #bbbbbbbb›"], Some("a mark of the secret k v2 reads #bbbbbbbb")),
+            ("a mark of the given version with another fingerprint", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "‹secret:k v2 #bbbbbbbb›"], Some("for version 2 of the secret \"k\" reads #bbbbbbbb")),
             ("an older version's mark, alone", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "‹secret:k v1 #cccccccc›"], None),
-            ("an older version's marks, two fingerprints", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec!["‹secret:k v1 #cccccccc›", "‹secret:k v1 #dddddddd›"], Some("a mark of the secret k v1 reads #")),
+            ("an older version's marks, two fingerprints", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec!["‹secret:k v1 #cccccccc›", "‹secret:k v1 #dddddddd›"], Some("for version 1 of the secret \"k\" reads #")),
             ("a reference's mark, other than it was given: its value may change under a version", entry(1, "v2 #aaaaaaaa", kept("reference", &hex('1'))), vec!["‹secret:k v2 #bbbbbbbb›"], None),
-            ("a reference's marks, two fingerprints in one line", entry(1, "v2 #aaaaaaaa", kept("reference", &hex('1'))), vec!["‹secret:k v2 #bbbbbbbb›", "‹secret:k v2 #cccccccc›"], Some("a mark of the secret k v2 reads #")),
+            ("a reference's marks, two fingerprints in one line", entry(1, "v2 #aaaaaaaa", kept("reference", &hex('1'))), vec!["‹secret:k v2 #bbbbbbbb›", "‹secret:k v2 #cccccccc›"], Some("for version 2 of the secret \"k\" reads #")),
             ("a look-alike the run wrote itself, escaped", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "‹‹secret:k v2 #bbbbbbbb›"], None),
             ("another secret's mark", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "‹secret:other v2 #bbbbbbbb›"], None),
             ("a token's mark and a tainted value's", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "‹token:answer access_token #bbbbbbbb›", "‹taint:authorization›"], None),
             ("a value never kept's mark, its look-alike escaped", entry(1, "v2 #aaaaaaaa", kept("local", &hex('1'))), vec![same, "‹never_keep:cvc›", "‹‹never_keep:cvc›"], None),
-            ("a kind that isn't one", entry(1, "v2 #aaaaaaaa", kept("here", &hex('1'))), vec![same], Some("isn't a kind and a commitment")),
-            ("a commitment cut short", entry(1, "v2 #aaaaaaaa", kept("local", "abcd")), vec![same], Some("isn't a kind and a commitment")),
-            ("a commitment that isn't hex", entry(1, "v2 #aaaaaaaa", kept("local", &hex('z'))), vec![same], Some("isn't a kind and a commitment")),
-            ("a commitment to a version it doesn't list", entry(1, "the second", kept("local", &hex('1'))), vec![], Some("doesn't list which version")),
+            ("a kind that isn't one", entry(1, "v2 #aaaaaaaa", kept("here", &hex('1'))), vec![same], Some("is not written as the server writes one")),
+            ("a commitment cut short", entry(1, "v2 #aaaaaaaa", kept("local", "abcd")), vec![same], Some("is not written as the server writes one")),
+            ("a commitment that isn't hex", entry(1, "v2 #aaaaaaaa", kept("local", &hex('z'))), vec![same], Some("is not written as the server writes one")),
+            ("a commitment to a version it doesn't list", entry(1, "the second", kept("local", &hex('1'))), vec![], Some("does not say which version of it the run was given")),
             // What it computed from a secret: each mark the start of a hash its entry lists.
             ("a computed value's mark, its hash listed", computed(&[&hex('3'), &hex('7')]), vec!["Basic ‹derived #77777777›", "‹derived #33333333›"], None),
-            ("a computed value's mark with no hash listed", computed(&[&hex('3')]), vec!["‹derived #77777777›"], Some("lists no hash that begins so")),
-            ("a computed value's mark, nothing listed", computed(&[]), vec!["‹derived #77777777›"], Some("lists no hash that begins so")),
-            ("a computed value's mark cut short", computed(&[&hex('3')]), vec!["‹derived #3333›"], Some("lists no hash that begins so")),
+            ("a computed value's mark with no hash listed", computed(&[&hex('3')]), vec!["‹derived #77777777›"], Some("is not the first 8 digits of any fingerprint")),
+            ("a computed value's mark, nothing listed", computed(&[]), vec!["‹derived #77777777›"], Some("is not the first 8 digits of any fingerprint")),
+            ("a computed value's mark cut short", computed(&[&hex('3')]), vec!["‹derived #3333›"], Some("is not the first 8 digits of any fingerprint")),
             ("a look-alike of one the run wrote itself, escaped", computed(&[]), vec!["‹‹derived #77777777›"], None),
-            ("hashes listed out of order", computed(&[&hex('7'), &hex('3')]), vec![], Some("isn't hashes, each once and in order")),
-            ("a hash listed twice", computed(&[&hex('3'), &hex('3')]), vec![], Some("isn't hashes, each once and in order")),
-            ("a listed hash that isn't one", computed(&["abcd"]), vec![], Some("isn't hashes, each once and in order")),
+            ("hashes listed out of order", computed(&[&hex('7'), &hex('3')]), vec![], Some("are not each 64 hex digits, once each and in order")),
+            ("a hash listed twice", computed(&[&hex('3'), &hex('3')]), vec![], Some("are not each 64 hex digits, once each and in order")),
+            ("a listed hash that isn't one", computed(&["abcd"]), vec![], Some("are not each 64 hex digits, once each and in order")),
         ];
         for (what, entry, texts, why) in rows {
             let said = listed_secrets(&entry, &line(&texts), &mut BTreeMap::new());
@@ -4265,7 +4935,7 @@ mod tests {
         assert_eq!(says(entry(3, "v2 #bbbbbbbb", kept("reference", &hex('3')))), None, "another value");
         assert_eq!(says(entry(4, "v2 #aaaaaaaa", recorder::Committed { server: true, ..kept("local", &hex('4')) })), None, "the server's");
         let other = says(entry(5, "v2 #aaaaaaaa", kept("local", &hex('5'))));
-        assert_eq!(other.as_deref(), Some("the commitment its entry has for the secret k v2 #aaaaaaaa: run 0 recorded another for the same value"));
+        assert_eq!(other.as_deref(), Some("its record's commitment to version 2 of the secret \"k\" (fingerprint #aaaaaaaa) is not the one run 0's record gives for the same value"));
     }
 
     /// Guards: every leaf `verify` computes on a placeholder (`Asserting::computes`, by core's
@@ -4393,9 +5063,51 @@ mod tests {
             let covered = if first == seq { format!("run {seq}, so it wasn't") } else { format!("runs from {first} to {seq} were") };
             let covered = if first == seq || !breaks.is_empty() { covered } else { format!("no run from {first} to {seq} was") };
             assert!(line.contains(&covered), "trimmed {trimmed}, runs {first} to {seq}, breaks {breaks:?}: {line}");
-            assert_eq!(line.contains("older runs were trimmed: it says nothing of them"), trimmed, "{line}");
+            assert_eq!(line.contains("older runs were trimmed, and the witnessed head says nothing of them"), trimmed, "{line}");
             assert!(!line.contains("up to it"), "{line}");
         }
+    }
+
+    /// Guards: a line of the report that names one item says it in the singular, its label too
+    /// (`line 3 ISN'T A RUN`, `units: … DOESN'T MATCH`: the owner's answer, "Yes, singular"),
+    /// and one naming several names them as a list, as runs are (`lines 3 and 7 AREN'T RUNS`,
+    /// `runs 17 and 30`); a stretch of runs the server couldn't write, one or several.
+    /// Why: a reason written for several reads wrong of one ("1 runs", "lines 3 AREN'T RUNS"), and
+    /// "3, 7" reads as one number cut short.
+    /// If it fails: `describe` no longer picks its words by one item or several, or `named` no
+    /// longer names items as `runs_named` names runs (the message shows the report).
+    #[test]
+    fn one_item_is_said_in_the_singular_and_several_as_a_list() {
+        let said = |r: Report| describe(&Report { deployment: "notes-api".into(), head_matches: true, events_head_matches: true, events: 9, ..r }, None);
+        let (a, b) = ("3f9c2a7be01d".repeat(5), "8e2155aa01cc".repeat(5));
+        let one = said(Report { runs: 1, first: Some(5), last: Some(5), bad_lines: vec![3], breaks: vec![17], bad_units: vec![a.clone()], event_breaks: vec![2], bad_event_lines: vec![3], lost: vec![(17, 17)], gaps: vec![(5, 5)], ..Default::default() });
+        for line in [
+            "notes-api: 1 run, run 5\n",
+            "  chain: BROKEN at run 17: its record does not name the fingerprint of the one before it, so records were changed, removed or inserted outside Holon\n",
+            "  line 3 ISN'T A RUN: it cannot be read as a run's record, so it was changed into something else\n",
+            "  run 17 is not in the export: the server could not write its record, and the record after it says so\n",
+            "  run 5 MISSING: no record says the server could not write it, so it was removed and the records after it chained again\n",
+            "  events: 9, chain BROKEN at event 2: the event does not name the fingerprint of the one before it, so events were changed, removed or inserted outside Holon\n",
+            "  event line 3 is not an event: a crash cut it short, or it was changed\n",
+            "  units: 3f9c2a7be01d DOESN'T MATCH: the export keeps under this fingerprint a version of the flow that ran, or a part of one, that cannot be read or has another fingerprint\n",
+        ] {
+            assert!(one.contains(line), "{line}in:\n{one}");
+        }
+        let several = said(Report { runs: 42, first: Some(1), last: Some(42), bad_lines: vec![3, 7], breaks: vec![17, 30], bad_units: vec![a, b], event_breaks: vec![2, 5], bad_event_lines: vec![3, 4], lost: vec![(17, 19)], gaps: vec![(5, 7)], ..Default::default() });
+        for line in [
+            "notes-api: 42 runs, runs 1 to 42\n",
+            "  chain: BROKEN at runs 17 and 30: the record of each does not name the fingerprint of the one before it, so records were changed, removed or inserted outside Holon\n",
+            "  lines 3 and 7 AREN'T RUNS: they cannot be read as runs' records, so they were changed into something else\n",
+            "  runs 17 to 19 are not in the export: the server could not write their records, and the record after them says so\n",
+            "  runs 5 to 7 MISSING: no record says the server could not write them, so they were removed and the records after them chained again\n",
+            "  events: 9, chain BROKEN at events 2 and 5: each does not name the fingerprint of the one before it, so events were changed, removed or inserted outside Holon\n",
+            "  event lines 3 and 4 are not events: a crash cut them short, or they were changed\n",
+            "  units: 3f9c2a7be01d, 8e2155aa01cc DON'T MATCH: the export keeps under each of these fingerprints a version of the flow that ran, or a part of one, that cannot be read or has another fingerprint\n",
+        ] {
+            assert!(several.contains(line), "{line}in:\n{several}");
+        }
+        let stretches = said(Report { runs: 30, first: Some(1), last: Some(30), lost: vec![(17, 17), (20, 22)], ..Default::default() });
+        assert!(stretches.contains("  runs 17, 20 to 22 are not in the export: the server could not write their records, and the record after each stretch says so\n"), "{stretches}");
     }
 
     #[test]
@@ -4428,7 +5140,10 @@ mod tests {
         let at = chain(&mut refs, MAX_CLOSURE_DEPTH);
         let past = chain(&mut refs, MAX_CLOSURE_DEPTH + 1);
         assert_eq!(past_bounds(&at, &refs, &MapResolver::new()), None);
-        assert_eq!(past_bounds(&past, &refs, &MapResolver::new()), Some(format!("its unit nests more than {MAX_CLOSURE_DEPTH} units deep, deeper than the server runs")));
+        assert_eq!(
+            past_bounds(&past, &refs, &MapResolver::new()),
+            Some(format!("its record says the run ran a version of the flow whose parts nest more than {MAX_CLOSURE_DEPTH} levels deep, deeper than the server runs"))
+        );
         // A unit the export doesn't hold, or a name that isn't a hash, is left to the rerun to say.
         assert_eq!(past_bounds(&to_hex(&[9u8; 32]), &refs, &MapResolver::new()), None);
         assert_eq!(past_bounds("nope", &refs, &MapResolver::new()), None);
@@ -4449,7 +5164,10 @@ mod tests {
         let refs = std::collections::BTreeMap::from([(clock, vec![]), (bad, vec![clock]), (good, vec![clock]), (wrapper, vec![bad])]);
         for root in [bad, wrapper] {
             let why = past_bounds(&to_hex(&root), &refs, &resolver).expect("refused");
-            assert!(why.contains(&to_hex(&bad)) && why.contains("has no such output") && why.ends_with("the server doesn't run it"), "{why}");
+            assert!(
+                why.contains(&to_hex(&bad)) && why.contains("has no such output") && why.contains("and the server does not run such a version (part ") && why.ends_with(')'),
+                "{why}"
+            );
         }
         assert_eq!(past_bounds(&to_hex(&good), &refs, &resolver), None);
     }

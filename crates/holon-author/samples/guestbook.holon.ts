@@ -82,6 +82,6 @@ route.post("/sign", (req) => {
     }
     return respond("", { headers: { location: "/" }, status: 303 })
   } catch (e) {
-    return status(400, { error: e ? e.message : "a signature needs a name and a note" })
+    return status(400, { error: e.message })
   }
 })

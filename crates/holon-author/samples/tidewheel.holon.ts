@@ -541,11 +541,13 @@ route.get("/live", () => live.subscribe())
 
 // Plant a whirl at a cell {x, y}, kept for the tick two from now: the answer says which.
 route.post("/touch", (req) => {
+  if (typeof req.json?.x !== "number" || typeof req.json?.y !== "number")
+    return status(400, { error: "a touch has an x and a y" })
   const x = Math.floor(req.json.x)
   const y = Math.floor(req.json.y)
   const inside = x >= 0 && x < 96 && y >= 0 && y < 96
   const k = (state.n ?? 0) + 2
-  if (inside ?? false) {
+  if (inside) {
     inputs[`${String(k).padStart(8, "0")}-${Math.floor(random * 1000000000)}`] = { x, y }
     return status(202, { tick: k })
   }
@@ -581,9 +583,9 @@ route.get("/sync", () => {
 // answer counts the other pages' votes: agreeing with the fossil, or not. Asked for a tick that is
 // no fossil tick, or with no sea to keep when none is kept, it answers what is missing.
 route.post("/witness", (req) => {
-  const n = req.json.n
-  const who = req.json.id
-  const hash = req.json.h
+  const n = req.json?.n
+  const who = req.json?.id
+  const hash = req.json?.h
   const key = String(n).padStart(8, "0")
   const asked =
     n % 60 === 0 && n <= (state.n ?? 0) && n > (state.n ?? 0) - 3000 && text_length(hash) === 64
@@ -617,10 +619,12 @@ route.get("/fossils", () =>
   ),
 )
 
-// One fossil: the sea at that tick, with its hash, and how many pages agree with it, or not.
+// One fossil: the sea at that tick, with its hash, and how many pages agree with it, or not. A
+// tick with no fossil is not found.
 route.get("/fossil/:n", (req) => {
   const key = req.params.n.padStart(8, "0")
   const fossil = fossils[key]
+  if (fossil === undefined) return status(404, { error: "not found" })
   const votes = Object.values(witnesses.list({ prefix: `${key}-`, limit: 500 }))
   return {
     ...fossil,

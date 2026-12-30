@@ -23,10 +23,10 @@ route.get("/hello/:name", (req) => `Hello, ${req.params.name}`)
 
 ```
 $ holon check hello.holon.ts
-hello: 6 nodes, 6 wires
+hello: 6 nodes, 7 wires
 a server on :8101
   GET /hello/:name
-unit 3a8f6171f4e6a41b…
+unit 9126e54b5cf64a12…
 it may:
   receive requests
 ```
@@ -38,7 +38,9 @@ one can only receive requests.
 ## Requests and answers
 
 A request has its parts: `req.params`, `req.query`, `req.headers`, `req.body` (the body as text)
-and `req.json` (the body parsed as JSON). A missing part has no value, which isn't an error:
+and `req.json` (the body parsed as JSON). A missing part has no value, which isn't an error; reading
+a field of it is, as in JavaScript (a route answers 500): where the body may not be JSON,
+`req.json?.name` is no value instead.
 
 ```ts
 import { flow, route, status } from "holon"
@@ -53,7 +55,8 @@ route.post("/greet", (req) => {
 ```
 
 - `const name = …` binds a name to a value. A binding is one value, used as often as you like.
-- `a ?? b` is `a`, or `b` when `a` has no value.
+- `a ?? b` is `a`, or `b` when `a` has no value or is `null` (as in JavaScript: a `"name": null`
+  sent counts as missing).
 - `{ greeting: …, at: … }` is a record; it goes out as JSON. A text goes out as plain text.
 - `now` is the time the run started, in seconds since the epoch. It is imported from
   `"holon:clock"`, so the top of the file says the flow reads the clock.
@@ -94,25 +97,28 @@ import { flow, route, status } from "holon"
 flow("calc", { deployment: { port: 8104 } })
 
 route.post("/calc", (req) => {
-  const a = req.json.a
-  const b = req.json.b
+  const a = req.json?.a
+  const b = req.json?.b
+  if (typeof a !== "number" || typeof b !== "number" || (req.json.op === "div" && b === 0))
+    return status(400)
   switch (req.json.op) {
     case "add":
-      return a + b ?? status(400)
+      return a + b
     case "sub":
-      return a - b ?? status(400)
+      return a - b
     case "mul":
-      return a * b ?? status(400)
+      return a * b
     case "div":
-      return a / b ?? status(400)
+      return a / b
   }
   return status(400)
 })
 ```
 
-`switch` picks the case equal to the value. Only the chosen case runs. If it has no value
-(dividing by zero has none), the route answers 400; it never falls through into another case. An
-op no case names reaches the last `return`, and answers 400 too.
+`switch` picks the case equal to the value. Only the chosen case runs, and it never falls through
+into another case. A calculation that can't be made, such as dividing by zero, fails the run (it
+answers 500), so the route checks what it was sent first and answers 400. An op no case names
+reaches the last `return`, and answers 400 too.
 
 Three smaller forms:
 
@@ -252,17 +258,19 @@ flow("stripe-to-slack", { deployment: { port: 8107 } })
 
 route.post("/stripe", async (req) => {
   const event = stripe.verify(req, stripe_webhook_secret, now).event
+  if (event === undefined) return status(400)
   const sent = await hooks.post(slack_webhook_path, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: `Stripe: ${event.type}` }),
   })
-  return sent.status ?? status(400)
+  return sent.status
 })
 ```
 
-When the signature doesn't verify, `event` has no value, nothing after it runs, nothing is posted,
-and the route answers 400. The [Stripe to Slack guide](../guides/stripe-to-slack.md) runs this
-against the real services.
+When the signature doesn't verify, `event` has no value: the route checks that first, answers
+400, and nothing is posted. Reading `event.type` without the check would fail, as it does in
+JavaScript, and the route would answer 500. The
+[Stripe to Slack guide](../guides/stripe-to-slack.md) runs this against the real services.
 
 ## Lists
 
@@ -347,7 +355,8 @@ it may:
   run code it carries (a js node): up to 200000000 instructions and 16 MiB per call, reaching nothing outside
 ```
 
-A call that runs past its budget runs out of fuel and has no value; `{ fuel: "50M" }`
+A call that runs past its budget runs out of fuel and fails on its line, as a throw does (`the js
+call failed (fuel): …`, which a `try` catches); `{ fuel: "50M" }`
 (instructions) or `{ memory: "32MB" }` (32 MiB) in its options change the budget. Each call starts
 fresh, so the same call always gives the same answer, and a run still replays exactly.
 

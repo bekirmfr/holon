@@ -308,7 +308,7 @@ test("a new version is replayed on a deployment's recent runs from the command l
   };
   const deployed = file("v1", text);
   ok(adminToken, ["deploy", deployed, "--slug", slug, "--approve"]);
-  expect(ok(adminToken, ["replay", deployed, "--on", slug]).trim()).toBe(`"${slug}" has no runs yet to replay this version on.`);
+  expect(ok(adminToken, ["replay", deployed, "--on", slug]).trim()).toBe(`"${slug}" has no runs yet to replay the new version on.`);
   for (const body of ['{"total":80,"member":true}', '{"total":80}', "{}"]) {
     holon(adminToken, ["call", slug, "POST", "/price", "-H", "content-type: application/json", "--body", body]);
   }
@@ -318,7 +318,7 @@ test("a new version is replayed on a deployment's recent runs from the command l
   const changed = holon(adminToken, ["replay", file("v2", text.replace("total * 0.9", "total * 0.85")), "--on", slug]);
   expect(changed.status, changed.err).toBe(1);
   expect(changed.out).toContain("3 replayed · 2 same · 1 differs");
-  expect(changed.out).toMatch(/^ {2}run \d+ {2}POST \/price {2}differs: its answer$/m);
+  expect(changed.out).toMatch(/^ {2}run \d+ {2}POST \/price {2}differs: the answer the new version gives is not the answer the run gave$/m);
   expect(ok(adminToken, ["replay", file("v2", text.replace("total * 0.9", "total * 0.85")), "--on", slug, "--runs", "1"])).toContain("1 replayed · 1 same");
   expect(holon(adminToken, ["replay", deployed, "--runs", "0"]).status).toBe(2);
   expect(ok(adminToken, ["call", slug, "POST", "/price", "-H", "content-type: application/json", "--body", '{"total":80,"member":true}'])).toContain('"price":72');

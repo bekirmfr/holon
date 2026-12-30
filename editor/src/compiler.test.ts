@@ -97,7 +97,10 @@ describe("a result kept is the result compiled now", () => {
   });
 
   it("a text nested near the bound and past it: the steps, the check and the one pass answer the same, and none traps", () => {
-    const nested = (n: number) => `import { flow, route } from "holon"\n\nflow("deep", { deployment: { port: 8999 } })\n\nfunction f(x) {\n  return x + 1\n}\n\nroute.post("/", (req) => {\n  const a = req.json.a\n  return ${"f(".repeat(n)}a${")".repeat(n)}\n})\n`;
+    // `f` can't fail (`x ?? 0`): with `x + 1`, which can since stage 3 step 6, each call is a step
+    // on the route's chain, and the printer works through a hundred of them for seconds before it
+    // refuses a text this deep. How deep a text nests is what this holds.
+    const nested = (n: number) => `import { flow, route } from "holon"\n\nflow("deep", { deployment: { port: 8999 } })\n\nfunction f(x) {\n  return x ?? 0\n}\n\nroute.post("/", (req) => {\n  const a = req.json.a\n  return ${"f(".repeat(n)}a${")".repeat(n)}\n})\n`;
     // The compiler's bound is 128 levels (holon-author's nesting.rs).
     for (const n of [8, 112, 120, 128, 129, 512]) {
       const text = nested(n);

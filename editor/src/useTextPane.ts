@@ -35,7 +35,7 @@ import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRang
 import { andThen, BACKGROUND, CompilerFailed, doneWith, failedWith, Refused, requestChecked, requestCompiled, requestVerdict, stoppedSaid, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
 import { restoreUnits } from "./docUnits";
 import { WORDS } from "./compilingWords";
-import { dimmed, pickAt } from "./textLink";
+import { dimmed, outermostRan, pickAt, valueOutputs } from "./textLink";
 import { carryOver, commentCount, syncedFromCanvas, type Graph, type Synced } from "./textSync";
 import { settingsOf, syncKeyOf, type FlowMeta, type TextState } from "./tabs";
 
@@ -54,7 +54,7 @@ const notTaken = (t: TextState) => t.typed && t.value !== null && t.value !== (t
 
 /** The selected run, as view mode replayed it: the nodes in the order they ran, what each made,
  *  and the step shown. */
-export type TextRun = { order: string[]; traces: Map<string, { outputs: (WValue | null)[] }>; step: number | null };
+export type TextRun = { order: string[]; held?: ReadonlyMap<string, "trigger" | "input">; traces: Map<string, { outputs: (WValue | null)[] }>; step: number | null };
 
 /** A text's ranges and names, by the canvas node each stands for. A node inside a holon's body
  *  stands for none: it is linked through its holon's call. */
@@ -665,21 +665,29 @@ export function useTextPane({
     const reveal = revealId ? (rangeOf(revealId) ?? null) : null;
     if (!viewing || !run) return { marks, dims: [], step: null, reveal, revealSerial, revealNear, notes: [] };
     const ran = new Set(run.order);
+    // A step the run didn't reach (held back, its tie not there: a calculation in a `case` not
+    // taken, walked to for the failure the answer reads) dims its text, though what is placed for
+    // it there ran to find so (stage 3 step 6).
+    const unreached = (id: string) => run.held?.get(id) === "trigger";
     const atStep = run.step === null ? undefined : run.order[run.step];
     // Notes for what is named (one value each: a route's `req` is a whole request), the node at
-    // the step and the one picked: not every node.
-    const named = [...link.names.keys()].filter((id) => run.traces.get(id)?.outputs.length === 1);
+    // the step and the one picked: not every node. Each says its step's value, not its failure.
+    const valuesOf = (id: string) => {
+      const outputs = run.traces.get(id)?.outputs;
+      return outputs && valueOutputs(outputs, nodes.find((n) => n.id === id)?.data.outputs ?? []);
+    };
+    const named = [...link.names.keys()].filter((id) => valuesOf(id)?.length === 1);
     const noted = new Set([...named, ...(atStep ? [atStep] : []), ...(flow.inspectNode ? [flow.inspectNode] : [])]);
     const notes: TextNote[] = [...noted].flatMap((id) => {
       const r = rangeOf(id);
-      const outputs = run.traces.get(id)?.outputs;
+      const outputs = valuesOf(id);
       // A node with no outputs (a write, say) has no value to note.
       if (!r || !ran.has(id) || !outputs || outputs.length === 0) return [];
       const ports = nodes.find((n) => n.id === id)?.data.outputs ?? [];
       const said = outputs.length === 1 ? valueChip(outputs[0] ?? null) : outputs.map((v, i) => `${ports[i]?.name ?? i}: ${valueChip(v ?? null)}`).join("  ");
       return [{ at: r.to, text: said, none: outputs.every((v) => v === null) }];
     });
-    return { marks, dims: dimmed(link.spans, (id) => ran.has(id)), step: (atStep && rangeOf(atStep)) || null, reveal, revealSerial, revealNear, notes };
+    return { marks, dims: dimmed(link.spans, (id) => ran.has(id), unreached), step: (atStep && rangeOf(atStep)) || null, reveal, revealSerial, revealNear, notes };
   }, [link, selectedIds, viewing, run, flow.inspectNode, nodes, revealId, revealSerial, revealNear]);
 
   // The cursor picks the node under it: selected on the canvas, or in view mode shown in the
@@ -694,8 +702,10 @@ export function useTextPane({
       const ids = pickAt(link.spans, offset);
       if (ids.length === 0) return;
       if (viewing) {
-        const ran = ids.filter((id) => run?.order.includes(id));
-        const id = ran[ran.length - 1] ?? ids[ids.length - 1];
+        // The step the run didn't reach, if the text is one, over what is placed for it; else the
+        // outermost that ran (textLink.ts).
+        const unreached = ids.filter((id) => run?.held?.get(id) === "trigger");
+        const id = unreached[0] ?? outermostRan(ids, edges, run?.order ?? []) ?? ids[ids.length - 1];
         onPick(id);
         onCursorNodes?.([id]);
         return;
@@ -704,7 +714,7 @@ export function useTextPane({
       setNodes((ns) => ns.map((n) => (Boolean(n.selected) === picked.has(n.id) ? n : { ...n, selected: picked.has(n.id) })));
       onCursorNodes?.(ids);
     },
-    [link, viewing, run, onPick, setNodes, onCursorNodes],
+    [link, viewing, run, edges, onPick, setNodes, onCursorNodes],
   );
 
   const toggle = useCallback(() => setText((t) => ({ ...t, open: !t.open })), [setText]);

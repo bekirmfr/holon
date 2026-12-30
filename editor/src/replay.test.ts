@@ -431,13 +431,14 @@ describe("a replay's verdict", () => {
     expect(replayVerdict(entry, replayed(2, null), nodes, logged, null)).toBe(false);
     expect(replayVerdict(entry, replayed(1, null), nodes, new Map(), null)).toBe(null);
   });
-  // The Record tab, without a verdict, says which of its two reasons it is: it said "its version's
-  // canvas isn't shown" for a run whose record held nothing to compare, on the canvas shown.
+  // The Record tab, without a verdict, says which of its two reasons it is: it said "the canvas does
+  // not show the version of the flow that ran" for a run whose record held nothing to compare, on
+  // the canvas shown.
   it("says, when there is none, why: another version's canvas, or nothing to compare", () => {
-    expect(verdictSays(null, true)).toBe("not checked: its version's canvas isn't shown");
+    expect(verdictSays(null, true)).toBe("not checked: the canvas does not show the version of the flow that ran");
     expect(verdictSays(null, false)).toBe("not checked: its record holds nothing to compare the replay with");
-    expect(verdictSays(true, false)).toBe("✓ gives what it recorded");
-    expect(verdictSays(false, false)).toBe("✗ gives something else than it recorded");
+    expect(verdictSays(true, false)).toBe("✓ the run gives what its record says");
+    expect(verdictSays(false, false)).toBe("✗ the run gives something other than its record says");
   });
 });
 
@@ -598,6 +599,30 @@ describe("choices", () => {
     expect(run.notRun).toEqual(new Map([["h", "g"]]));
     expect(whyNotRun(nodes, run.notRun.get("h")!)).toBe("not run: the guard after it didn't take this branch");
     expect(run.traces.get("resp")?.outputs).toEqual([num(0)]);
+  });
+
+  it("runs nothing that waits on a waiting point the run is parked at, and says it waits", () => {
+    // POST /pay: request → await "paid" → a read of what was paid → a write. Parked at "paid",
+    // nothing delivered: the wait is reached and says "not yet", and the read and the write wait
+    // (core's pending). Read as nothing, the read failed and the write ran on.
+    const waits = [
+      req("POST", "/pay", "pr"),
+      n("w", "await", ["trigger"], ["out"], [frozen("name", "paid")]),
+      n("f", "field", ["record"], ["out"], [frozen("name", "method")]),
+      n("sw", "store_write", ["value"], ["out"], [frozen("key", "method")]),
+    ];
+    const wires = [wire("pr", "request", "w", "trigger"), wire("w", "out", "f", "record"), wire("f", "out", "sw", "value")];
+    const parked: ReplayInput = { kind: "request", route: "POST /pay", request: { type: "Record", value: [] }, sourced: [], state_before: {}, parked: ["paid"] };
+    const run = replay(waits, wires, parked, evalNode);
+    expect(run.order).toEqual(["pr", "w"]);
+    expect(run.waiting).toEqual(new Set(["f", "sw"]));
+    expect([...run.notRun.keys()].sort()).toEqual(["f", "sw"]);
+    expect(whyNotRun(waits, run.notRun.get("f")!, run.held?.get("f"), run.waiting?.has("f"))).toBe("not run yet: the run waits before it");
+    // Delivered, the wait gives what came and what follows it runs.
+    const paid: WValue = { type: "Record", value: [["method", { type: "Text", value: "card" }]] };
+    const resumed = replay(waits, wires, { ...parked, events: { paid } }, evalNode);
+    expect(resumed.order).toEqual(["pr", "w", "f", "sw"]);
+    expect(resumed.waiting).toEqual(new Set());
   });
 
   it("doesn't run the fallback once the coalesce has a value", () => {

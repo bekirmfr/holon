@@ -13,9 +13,8 @@ import { PAGES, flowsOf } from "./manual";
 const SAMPLES = join(process.cwd(), "..", "crates", "holon-author", "samples");
 
 /**
- * What TypeScript refuses and Holon means: `{ total } ?? status(400)` and `a / b ?? status(400)`
- * are reachable in Holon, where a record with a field that has no value has none, and so does a
- * division by zero (reference.md, How a flow runs). TypeScript 5.6 calls the right operand
+ * What TypeScript refuses and Holon means: `{ total } ?? status(400)` is reachable in Holon, where
+ * a record with a field that has no value has none (reference.md, How a flow runs). TypeScript 5.6 calls the right operand
  * unreachable for any left operand it reads as never nullish, and no setting turns that off.
  */
 const DIFFERENCES = new Set([2869]);

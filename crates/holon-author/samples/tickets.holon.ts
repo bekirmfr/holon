@@ -13,6 +13,7 @@ flow("tickets", { deployment: { port: 8114 } })
 
 // Names count tickets for the event, numbered from 1.
 route.post("/tickets", (req) => {
+  if (req.json === undefined) return status(400)
   const event = req.json.event
   return range(req.json.count).map((k) => `${event} #${k + 1}`) ?? status(400)
 })

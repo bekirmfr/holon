@@ -48,7 +48,7 @@
 //! applications), nor is a step the run's record doesn't keep (deeper than it follows steps), so
 //! the origin is the call, as far as the record sees.
 
-use crate::{Resolver, Unit, UnitBody, Value, ASKS_HOST, BOUNDARY, CALLS, PASSES_EXTRA, SOURCED, TRIGGER};
+use crate::{Resolver, Unit, UnitBody, Value, ASKS_HOST, BOUNDARY, CALLS, FAILED, PASSES_EXTRA, SOURCED, TRIGGER};
 
 /// Why an effect wasn't made: the kind of the step its absence began at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -171,7 +171,7 @@ pub fn origin(root: &Unit, resolver: &impl Resolver, seen: &impl Seen, at: &[u32
 /// nothing. A call is held when one is absent (eval.rs `held_when_absent`), so it is one of
 /// those.
 pub fn runs_without_an_input(name: &str) -> bool {
-    matches!(name, "guard" | "coalesce" | "and" | "or" | "default" | "has_value")
+    matches!(name, "guard" | "coalesce" | "and" | "or" | "default" | "has_value" | "strict_equals")
         || (crate::primitives::has_optional_ports(name) && !CALLS.contains(&name))
         || PASSES_EXTRA.contains(&name)
 }
@@ -301,7 +301,8 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
                 Look::Unseen | Look::Withheld => WITHHELD,
             };
         }
-        if runs_without_an_input(name) {
+        // `strict_equals` gives nothing only where neither side arrived: why is either side's.
+        if runs_without_an_input(name) && name != "strict_equals" {
             return WITHHELD;
         }
         self.clean_absent_input(&leaf, unit).0.unwrap_or(WITHHELD)
@@ -368,11 +369,33 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
 
     /// A statement's trigger fed by `f`, which gave nothing.
     fn untied(&mut self, f: Out) -> Origin {
+        // A tie held where its condition holds, `when(c, tie)`: a statement past a step that can
+        // fail is held to the chain, outermost (lower.rs `held`; stage 3 step 4 put the reads of
+        // a part on it). With `c` true, the statement's tie is the one inside, walked as one:
+        // `if (v !== undefined) state.w = req.json.v`'s write, held past its own read of `v`, is
+        // still the flow's test of `v`, not a field `v` that was missing.
+        if self.leaf_name(&f.0) == Some("guard")
+            && let Some(inner) = self.passed_on(&f.0)
+        {
+            return self.untied(inner);
+        }
         match self.leaf_name(&f.0) {
             Some("guard" | "coalesce" | "and" | "or") => self.why(&f.0, f.1),
             // Tied to a value itself: `if (x !== undefined)`, the flow's test of it.
             _ => self.stop(&f.0, Level::Condition, false),
         }
+    }
+
+    /// The value side of the `guard` at `path`, where its condition is clean and `true` and its
+    /// value gave nothing: what it passes on is what didn't arrive. Read in the order a `guard`
+    /// is ([`Walk::guard`]): its condition first, and its value only once that is `true`.
+    fn passed_on(&mut self, path: &[u32]) -> Option<Out> {
+        let cond = self.feeder(path, 0)?;
+        if self.look(&cond) != Look::Something || self.seen.truth(&cond.0, cond.1) != Truth::True {
+            return None;
+        }
+        let value = self.feeder(path, 1)?;
+        (self.look(&value) == Look::Nothing).then_some(value)
     }
 
     /// A `guard` at `path` that gave nothing. Its condition is read first, and alone: its value
@@ -455,6 +478,31 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
                     },
                     None => break,
                 },
+                // `!has_value(failure)`: false where a step failed, a try's test and the lines
+                // past a step that can fail in one (stage 3 step 4c). The step whose failure it
+                // is, seen through to why its value didn't arrive, as `has_value(x)` is above;
+                // but a throw the try's own text makes is the flow's own choice, and one no try
+                // caught (the same test holds the lines past it outside a try, lower.rs
+                // `chain_past`) ended the run there, as a return does.
+                Some("not") => match self.feeder(&at.0, 0) {
+                    Some(h) if self.leaf_name(&h.0) == Some("has_value") => match self.feeder(&h.0, 0).map(|f| self.failed_step(f)) {
+                        Some(Some(step)) if self.own_throw(&step) || self.uncaught(&step) => break,
+                        Some(Some(step)) => {
+                            let value = self.unit_at(&step.0).and_then(|u| u.outputs.iter().position(|p| p.name != FAILED));
+                            match value.map(|v| (step.0.clone(), v as u32)) {
+                                Some(v) => match self.look(&v) {
+                                    Look::Nothing => return self.why(&v.0, v.1),
+                                    Look::Withheld => return WITHHELD,
+                                    Look::Something | Look::Unseen => break,
+                                },
+                                None => break,
+                            }
+                        }
+                        Some(None) => return WITHHELD,
+                        None => break,
+                    },
+                    _ => break,
+                },
                 // `x ?? false`: the flow's fallback, unless what fell back is an arrival test.
                 Some("default") => match self.feeder(&at.0, 0) {
                     Some(f) => match self.look(&f) {
@@ -494,6 +542,64 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
                 _ => return false,
             }
         }
+    }
+
+    /// The step whose failure `f` is: through each `coalesce` of failures (a try's, stage 3 step
+    /// 4c), the side that has one, read in order as `coalesce` picks it. `None` where a side is
+    /// withheld before the one picked: which step failed may then be a secret's.
+    fn failed_step(&self, f: Out) -> Option<Out> {
+        let mut at = f;
+        while self.leaf_name(&at.0) == Some("coalesce") {
+            let mut next = None;
+            for side in (0..2).filter_map(|p| self.feeder(&at.0, p)) {
+                match self.look(&side) {
+                    Look::Something => {
+                        next = Some(side);
+                        break;
+                    }
+                    Look::Withheld => return None,
+                    Look::Nothing | Look::Unseen => {}
+                }
+            }
+            match next {
+                Some(side) => at = side,
+                None => break,
+            }
+        }
+        Some(at)
+    }
+
+    /// Whether the failure `step` gave is one no try caught: through each `coalesce` of failures
+    /// (lower.rs `uncaught_failure`) to what the handler answers with (a `respond`'s or an
+    /// `uncaught` step's `failed`), or out of its function as the function's failure. A try's
+    /// failure goes to its own test and its catch, never there.
+    fn uncaught(&self, step: &Out) -> bool {
+        let Some((&child, parent)) = step.0.split_last() else { return false };
+        let Some(unit) = self.unit_at(parent) else { return false };
+        let UnitBody::Composite { edges, .. } = &unit.body else { return false };
+        let mut todo = vec![(child, step.1)];
+        let mut done: Vec<u32> = Vec::new();
+        while let Some((c, p)) = todo.pop() {
+            for e in edges.iter().filter(|e| e.from_child == c && e.from_port == p) {
+                if e.to_child == BOUNDARY {
+                    if unit.outputs.get(e.to_port as usize).is_some_and(|o| o.name == FAILED) {
+                        return true;
+                    }
+                    continue;
+                }
+                let mut to = parent.to_vec();
+                to.push(e.to_child);
+                if self.leaf_name(&to) == Some("coalesce") {
+                    if !done.contains(&e.to_child) {
+                        done.push(e.to_child);
+                        todo.push((e.to_child, 0));
+                    }
+                } else if self.unit_at(&to).and_then(|u| u.inputs.get(e.to_port as usize)).is_some_and(|i| i.name == FAILED) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// `same_value(x, x)`: whether `x` arrived, as `try` and an `after` test it.
@@ -618,7 +724,13 @@ mod tests {
                 unit.params.retain(|p| p.name() != *k);
                 unit.params.push(Param::frozen(*k, *v));
             }
-            self.place(unit, from)
+            // A read of a part or an operator takes its reach last: here its first input, so it
+            // is reached where that came (as a request's parts are).
+            let reached: Vec<u32> = match crate::is_part_read(name) || crate::is_operator(name) {
+                true => from.iter().copied().chain(from.first().copied()).collect(),
+                false => from.to_vec(),
+            };
+            self.place(unit, &reached)
         }
         /// A sink tied to a trigger, as a statement's write is.
         fn sink(&mut self, name: &str, params: &[(&str, &str)], value: u32, trigger: u32) -> u32 {
@@ -915,6 +1027,8 @@ mod tests {
                 children.push(f.r.insert(Unit { params: vec![Param::frozen("name", "k")], ..interface_of("field").unwrap() }).unwrap());
                 children.push(f.r.insert(interface_of("file_read").unwrap()).unwrap());
                 edges.push(Edge { from_child: BOUNDARY, from_port: 0, to_child: 2, to_port: 0 });
+                // The read's reach: where what it reads came.
+                edges.push(Edge { from_child: BOUNDARY, from_port: 0, to_child: 2, to_port: 1 });
                 edges.push(Edge { from_child: 2, from_port: 0, to_child: 3, to_port: 0 });
                 edges.push(Edge { from_child: 3, from_port: 0, to_child: 1, to_port: 2 });
             }
@@ -959,6 +1073,8 @@ mod tests {
                 ],
                 edges: vec![
                     Edge { from_child: BOUNDARY, from_port: 0, to_child: 0, to_port: 0 },
+                    // The read's reach: where what it reads came.
+                    Edge { from_child: BOUNDARY, from_port: 0, to_child: 0, to_port: 1 },
                     Edge { from_child: 0, from_port: 0, to_child: 1, to_port: 0 },
                     Edge { from_child: 1, from_port: 0, to_child: 2, to_port: 0 },
                     Edge { from_child: BOUNDARY, from_port: 1, to_child: 2, to_port: 1 },

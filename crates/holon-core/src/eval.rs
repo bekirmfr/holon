@@ -486,37 +486,23 @@ struct Fails {
     at: usize,
     name: &'static str,
     message: &'static str,
-    /// What a pure one fails with where it is reached and handed nothing
-    /// ([`crate::FAILS_WHEN_REACHED`]); a call is held instead (`holds_back`).
-    nothing: Option<&'static str>,
-}
-
-/// Whether a pure step that can fail failed, and how.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Failed {
-    No,
-    /// Reached and handed nothing ([`crate::FAILS_WHEN_REACHED`]).
-    Nothing,
-    /// Given every input and giving nothing: what JavaScript throws there.
-    Bad,
+    /// A pure one's rule ([`crate::Failing`]): whether what it was handed and gave is its failure,
+    /// and in what words. The leaf's, not this evaluator's; a call is held instead
+    /// (`holds_back`), and answered by the host.
+    failing: Option<crate::Failing>,
 }
 
 impl Fails {
     fn of(unit: &Unit) -> Option<Fails> {
         let UnitBody::Primitive { name } = &unit.body else { return None };
         let (error, message) = crate::catalog::can_fail(name)?;
-        crate::catalog::failed_output(unit).map(|at| Fails { at, name: error, message, nothing: crate::given_nothing(name) })
+        crate::catalog::failed_output(unit).map(|at| Fails { at, name: error, message, failing: crate::failing(name) })
     }
 
-    /// Its outputs for its value `value` and how it `failed`: reached and handed nothing, that
-    /// failure; giving nothing on what it was handed, its own.
-    fn of_failed(self, unit: &Unit, value: Slot, failed: Failed) -> Slots {
-        let failure = match failed {
-            Failed::No => None,
-            Failed::Nothing => self.nothing.map(|m| crate::catalog::failure(self.name, m)),
-            Failed::Bad => Some(self.failure()),
-        };
-        self.slots(unit, value, failure)
+    /// The failure a pure one placed with `params` gives by its rule, reached and handed `given`,
+    /// giving `gave`.
+    fn by_rule(self, params: &[Param], given: &[Option<&Value>], gave: Option<&Value>) -> Option<Value> {
+        self.failing.and_then(|f| f.failure(params, given, gave))
     }
 
     /// The outputs of a leaf whose value is `value`: its failure where it `failed`, nothing on
@@ -785,7 +771,7 @@ fn eval_as(
         (Body::Test(test), _) => handed_out(unit, |fx| eval_test(test, &mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         (Body::SortBy, _) => handed_out(unit, |fx| eval_sort_by(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         (Body::GroupBy, _) => handed_out(unit, |fx| eval_group_by(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
-        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut lent(inputs), unit, resolver, observer, path, fx, failed)),
+        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut lent(inputs), unit, resolver, observer, path, fx, kind.fails, failed)),
         (Body::Ask(request), _) => {
             let answer = request.build(inputs, &unit.params).map(|r| observer.answer(path, &r));
             match (kind.fails, &unit.body, answer) {
@@ -853,11 +839,13 @@ fn eval_as(
             // therefore fires only when every declared input is present, exactly as a
             // fixed-arity leaf already does.
             let nothing = || smallvec![Slot::Absent; unit.outputs.len().max(1)];
-            // Reached and handed nothing, a pure step that can fail fails (decision 2).
-            if let Some(fails) = kind.fails.filter(|f| f.nothing.is_some())
+            // Reached and handed nothing, a pure step that can fail says whether that is its
+            // failure (decision 2), before it computes anything.
+            if let Some(fails) = kind.fails
                 && inputs.iter().any(Option::is_none)
+                && let Some(failure) = fails.by_rule(&unit.params, inputs, None)
             {
-                return fails.of_failed(unit, Slot::Absent, Failed::Nothing);
+                return fails.slots(unit, Slot::Absent, Some(failure));
             }
             if variadic && inputs.iter().any(Option::is_none) {
                 return nothing();
@@ -871,10 +859,10 @@ fn eval_as(
             }
             let value = primitives::compute_op(op, name, &present, &unit.params);
             match kind.fails {
-                // Given every input and giving nothing, it failed: what JavaScript throws there.
+                // Whether what it was handed and gave is its failure is its own rule's to say.
                 // (One that ran out of steps above gave nothing without failing.)
                 Some(fails) => {
-                    let failed = (value.is_none() && inputs.iter().all(Option::is_some)).then(|| fails.failure());
+                    let failed = fails.by_rule(&unit.params, inputs, value.as_ref());
                     fails.slots(unit, Slot::of(made(value, false, observer)), failed)
                 }
                 None => smallvec![Slot::of(made(value, false, observer))],
@@ -915,7 +903,7 @@ fn eval_given<'r>(unit: &'r Unit, kind: &NodeKind, args: &mut Args<'_>, resolver
         (Body::Test(test), _) => handed_out(unit, |fx| eval_test(test, &mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::SortBy, _) => handed_out(unit, |fx| eval_sort_by(&mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::GroupBy, _) => handed_out(unit, |fx| eval_group_by(&mut args[..n], &unit.params, resolver, observer, path, fx)),
-        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut args[..n], unit, resolver, observer, path, fx, failed)),
+        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut args[..n], unit, resolver, observer, path, fx, kind.fails, failed)),
         (_, UnitBody::Composite { children, edges }) => eval_composite(unit, children, edges, &mut args[..n], resolver, observer, path),
         // A leaf that can fail is computed lent, where its failure is told apart.
         (Body::Leaf { variadic, op: Some(op) }, UnitBody::Primitive { name }) if kind.fails.is_none() && args.iter().any(|a| matches!(a, Some(Cow::Owned(v)) if heavy(v))) => {
@@ -1179,18 +1167,21 @@ fn choose<'a>(which: Which, n: usize, at: impl Fn(usize) -> Option<In<'a>>) -> C
             },
             Some(first) => Chosen::Done(first, Some(0)),
         },
-        // Left to right, as JavaScript's `&&` and `||`: an input decides when it is the one that
-        // decides (`false` for `and`, `true` for `or`) or the last, and what follows it isn't
-        // needed. One reached that is absent, or isn't a Boolean, makes it absent, as the leaf is.
+        // Left to right, as JavaScript's `&&` and `||`: an input decides when it counts as false
+        // (`and`) or as true (`or`), as JavaScript's `Boolean(x)` reads it, or when it is the
+        // last, and it is passed on whatever its kind; what follows it isn't needed. An absent
+        // input counts as false, as `undefined` does: it decides an `and`, which is absent, and an
+        // `or` goes on past it (stage 3, the owner 2026-12-22: "As JavaScript").
         Which::And | Which::Or => {
             let decides = which == Which::Or;
             for p in 0..n {
+                let last = p + 1 == n;
                 match at(p) {
                     None => return Chosen::Need(p),
                     Some(In::Pending) => return Chosen::Done(In::Pending, None),
-                    Some(v @ In::Value(Value::Boolean(b))) if *b == decides || p + 1 == n => return Chosen::Done(v, None),
-                    Some(In::Value(Value::Boolean(_))) => {}
-                    Some(_) => return Chosen::Done(In::Absent, None),
+                    Some(In::Absent) if !decides || last => return Chosen::Done(In::Absent, None),
+                    Some(v @ In::Value(x)) if crate::lists::truthy(x) == decides || last => return Chosen::Done(v, Some(p)),
+                    Some(In::Absent | In::Value(_)) => {}
                 }
             }
             Chosen::Done(In::Absent, None)
@@ -1500,7 +1491,8 @@ enum Step {
     /// given a value, so the run looks for one, and only for it.
     Build(u32),
     /// This pass-through guard's condition is evaluated: go on only if it is `true`, as it is
-    /// made to be; if not (an observer stood in for it), the walk carries on from here.
+    /// made to be; if not (an observer stood in for it), the walk carries on from here. For a
+    /// `coalesce`, its first side: go on only if it is absent, as when nothing failed.
     Check(u32),
 }
 
@@ -1558,7 +1550,7 @@ struct Gives {
 }
 
 /// Whether a node builds its output on what it reads at port `p`, so that giving it the value
-/// saves a copy: a choice's value, a leaf that keeps its input ([`primitives::keeps`]), what a
+/// saves a copy: a choice's value (any of an `and`'s or `or`'s inputs may be), a leaf that keeps its input ([`primitives::keeps`]), what a
 /// composite is handed, a `map`'s list, a `fold`'s accumulator and list, and the list of a
 /// higher-order leaf that answers with its items (`filter`, `find`, `find_last`, `sort_by`,
 /// `group_by`).
@@ -1566,6 +1558,7 @@ fn builds(kind: &NodeKind, p: usize) -> bool {
     match (kind.choice, kind.body) {
         (Some(Which::Guard), _) => p == 1,
         (Some(Which::Coalesce), _) => p < 2,
+        (Some(Which::And | Which::Or), _) => true,
         (None, Body::Leaf { op: Some(op), .. }) => !kind.takes_trigger && primitives::keeps(op, p),
         (None, Body::Composite) => true,
         (None, Body::Map) => p == 0,
@@ -1688,10 +1681,11 @@ impl<'r> Prepared<'r> {
     }
 
     /// It, to be run many times (a `map`'s or `fold`'s function): with its walk worked out ahead
-    /// ([`Plan`]) when it has no choice, and what [`Many`] keeps.
+    /// ([`Plan`]) when it has no choice but pass-throughs and `coalesce`s ([`plan_of`](Prepared::plan_of)),
+    /// and what [`Many`] keeps.
     #[inline(never)]
     fn planned(mut self) -> Prepared<'r> {
-        if (0..self.kinds.len()).all(|ci| self.kinds[ci].choice.is_none() || self.passes(ci)) {
+        if (0..self.kinds.len()).all(|ci| self.kinds[ci].choice.is_none() || self.passes(ci) || self.kinds[ci].choice == Some(Which::Coalesce)) {
             self.plan = Some(self.plan_of());
         }
         let n = self.resolved.len();
@@ -1733,7 +1727,11 @@ impl<'r> Prepared<'r> {
     /// The order the walk ([`run_in`](Prepared::run_in)) evaluates its children in, worked out by
     /// its own rule without evaluating anything: from the roots, depth first, a child once every
     /// child feeding it is, its inputs pulled in port order. Without a choice nothing a value
-    /// says changes it.
+    /// says changes it. A `coalesce` is a choice: it pulls its first side whatever that holds,
+    /// and its second only where the first is absent. The plan takes it as absent, as a
+    /// function's failures folded to the first are (`coalesce(a.failed, coalesce(b.failed, …))`,
+    /// stage 3 step 6), and checks so before pulling the second; where its second is in by then,
+    /// it pulls nothing either way, and isn't checked.
     fn plan_of(&self) -> Plan {
         let incoming = &self.shape.incoming;
         let n = self.resolved.len();
@@ -1752,8 +1750,14 @@ impl<'r> Prepared<'r> {
                 _ => None,
             };
             // A pass-through guard's condition is checked once it is in, before its value is
-            // pulled: where the walk's choice reads it.
-            if self.kinds[ci].choice.is_some() && !checked[ci] && unevaluated(0).is_none() {
+            // pulled: where the walk's choice reads it. A `coalesce`'s first side likewise, before
+            // its second is pulled, where that isn't in already.
+            let check = match self.kinds[ci].choice {
+                Some(Which::Guard) => true,
+                Some(Which::Coalesce) => (1..k).any(|p| unevaluated(p).is_some()),
+                _ => false,
+            };
+            if check && !checked[ci] && unevaluated(0).is_none() {
                 checked[ci] = true;
                 order.push(Step::Check(ci as u32));
             }
@@ -1990,12 +1994,18 @@ impl<'r> Prepared<'r> {
     }
 
     /// The port a choice that lends decided on, decided again: a `guard`'s value, a `coalesce`'s
-    /// first input if that is a value, else its second. What it reads doesn't change after the
-    /// choice (a value lent is never moved), so the choice comes out as it did.
+    /// first input if that is a value, else its second, an `and`'s or `or`'s input that decided.
+    /// What it reads doesn't change after the choice (a value lent is never moved, and a choice
+    /// that lends is never done with what it reads, [`may_give`](Prepared::may_give)), so the
+    /// choice comes out as it did.
     fn lent_port(&self, c: usize, scratch: &[Option<Slots>], inputs: &[Option<Cow<'_, Value>>]) -> usize {
         match self.kinds[c].choice {
             Some(Which::Coalesce) if !matches!(self.read(c, 0, scratch, inputs), In::Value(_)) => 1,
             Some(Which::Coalesce) => 0,
+            Some(which @ (Which::And | Which::Or)) => match choose(which, self.resolved[c].inputs.len(), |p| Some(self.read(c, p, scratch, inputs))) {
+                Chosen::Done(_, Some(p)) => p,
+                _ => unreachable!("a choice that lends decided on a value"),
+            },
             _ => 1,
         }
     }
@@ -2084,6 +2094,13 @@ impl<'r> Prepared<'r> {
             let (ci, builder) = match step {
                 Step::Eval(ci) => (ci as usize, false),
                 Step::Build(ci) => (ci as usize, true),
+                Step::Check(g) if self.kinds[g as usize].choice == Some(Which::Coalesce) => {
+                    // Its first side absent, as made: if not, the walk takes it from here.
+                    if self.read(g as usize, 0, scratch, inputs) != In::Absent {
+                        return self.run_in(scratch, n_outputs, inputs, resolver, observer, path);
+                    }
+                    continue;
+                }
                 Step::Check(g) => {
                     let cond = match self.shape.incoming.source(g as usize, 0) {
                         Source::Child(c, 0) => scratch[c as usize].as_ref().and_then(|outs| outs.first()),
@@ -2097,6 +2114,33 @@ impl<'r> Prepared<'r> {
                     continue;
                 }
             };
+            if self.kinds[ci].choice == Some(Which::Coalesce) {
+                // A `coalesce`, what it reads in by the plan's order ([`plan_of`](Prepared::plan_of)):
+                // what the walk's choice takes, as the walk takes it. A side it needs not in (never
+                // so by the plan's order), the walk carries on from here (R3).
+                let decided = {
+                    let at = |p: usize| match self.shape.incoming.source(ci, p) {
+                        Source::Input(fp) => Some(In::of_value(inputs.get(fp as usize).and_then(|v| v.as_deref()))),
+                        Source::Child(fc, fp) => self.output(fc as usize, fp as usize, scratch, inputs),
+                        Source::Unwired | Source::Missing(..) => Some(In::Absent),
+                    };
+                    match choose(Which::Coalesce, self.resolved[ci].inputs.len(), at) {
+                        Chosen::Done(In::Value(_), Some(p)) => Some(Ok(p)),
+                        Chosen::Need(_) => None,
+                        Chosen::Done(slot, _) => Some(Err(slot.owned())),
+                    }
+                };
+                let outs = match decided {
+                    None => return self.run_in(scratch, n_outputs, inputs, resolver, observer, path),
+                    Some(Ok(p)) => {
+                        let outs = self.chosen(ci, p, scratch, inputs, false, !observer.reads_produced());
+                        self.decided(ci, outs, observer, path)
+                    }
+                    Some(Err(slot)) => self.decided(ci, smallvec![slot], observer, path),
+                };
+                scratch[ci] = Some(outs);
+                continue;
+            }
             if self.kinds[ci].choice.is_some() {
                 // A pass-through guard, its condition `true`: its value, as the walk's choice
                 // gives it. Its condition and its value are in by the plan's order; if either
@@ -2595,10 +2639,12 @@ fn has_cycle(n: usize, edges: &[Edge]) -> bool {
 }
 
 /// Whether leaf `name` is held back where an input wired to it doesn't arrive ([`held`]): a step
-/// that does something (it takes a trigger) and one with optional ports (an `http_request`'s
-/// headers and body), whose wired port left absent means it doesn't fire.
+/// that does something (it takes a trigger; not a pure step that takes its reach, which, reached
+/// and handed nothing, says whether that is its failure: core's `pure_and_reached`) and one with
+/// optional ports (an `http_request`'s headers and body), whose wired port left absent means it
+/// doesn't fire.
 pub fn holds_back(name: &str) -> bool {
-    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && crate::given_nothing(name).is_none())
+    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && !crate::pure_and_reached(name))
 }
 
 /// Whether a step is held back: core doesn't run it, and every output is absent. Its trigger is
@@ -2678,11 +2724,11 @@ fn eval_map(inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolver: &
 
     let mut out = Vec::with_capacity(len);
     let (mut pending, mut absent) = (false, false);
-    let mut asks = Asks::handing(observer, fx, unit.unit());
+    let mut asks = Asks::naming(observer, fx, unit.unit());
     // Every item is applied, even after one comes out absent, so each item's requests are asked
-    // in the same round rather than one round per item; but not past an application of a function
-    // that does something which gave nothing ([`Asks::stopped`]), as JavaScript stops at the item
-    // whose callback throws. A result goes a level down, into the
+    // in the same round rather than one round per item; but not past an application that failed
+    // ([`Asks::stopped`]), as JavaScript stops at the item whose callback throws. A result goes a
+    // level down, into the
     // list: one already as deep as a value may nest makes the map give nothing
     // (`value_hash::MAX_VALUE_DEPTH`), as a leaf that would put it there does.
     let mut tally = |slot: Slot| match slot {
@@ -2761,13 +2807,14 @@ fn eval_test(test: Test, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param]
     // What it keeps of a lent list it copies, and is charged so.
     let lent = matches!(list[0], Some(Cow::Borrowed(_)));
     let Some(items) = Items::of(take_given(&mut list[0])) else { return Slot::Absent };
-    let mut asks = Asks::handing(observer, fx, unit.unit());
-    // The answer of the item applied `k`th: true or false, or the slot that stops the leaf. Past
-    // an application of a function that does something which gave nothing, none is applied.
-    let mut answer = |k: usize, item: &Value| {
+    let mut asks = Asks::naming(observer, fx, unit.unit());
+    // The answer of the item applied `k`th, at `place` in the list: true or false, or the slot
+    // that stops the leaf. Past an application that failed, none is applied.
+    let mut answer = |k: usize, place: usize, item: &Value| {
         if asks.stopped {
             return Err(Slot::Absent);
         }
+        asks.place = Some(place);
         let mut args: Args = SmallVec::with_capacity(1 + extra.len());
         args.push(Some(Cow::Borrowed(item)));
         args.extend(extra.iter().map(|v| v.as_deref().map(Cow::Borrowed)));
@@ -2782,7 +2829,7 @@ fn eval_test(test: Test, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param]
             // Every item is applied, even after one comes out absent, so each item's requests are
             // asked in the same round, as `map` asks them.
             for (k, item) in items.enumerate() {
-                match answer(k, &item) {
+                match answer(k, k, &item) {
                     Ok(true) => kept.push(item.into_owned()),
                     Ok(false) => {}
                     Err(Slot::Pending) => pending = true,
@@ -2802,7 +2849,7 @@ fn eval_test(test: Test, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param]
             // The answer that decides: `any` stops at a true, `all` at a false.
             let decides = test == Test::Any;
             for (k, item) in items.enumerate() {
-                match answer(k, &item) {
+                match answer(k, k, &item) {
                     Ok(b) if b == decides => return Slot::Value(Value::Boolean(decides)),
                     Ok(_) => {}
                     Err(stop) => return stop,
@@ -2819,7 +2866,7 @@ fn eval_test(test: Test, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param]
             let mut applied = 0;
             while let Some((k, item)) = if backward { items.next_back() } else { items.next() } {
                 applied += 1;
-                match answer(applied - 1, &item) {
+                match answer(applied - 1, k, &item) {
                     Ok(true) => {
                         found = Some((k, item));
                         break;
@@ -2915,7 +2962,7 @@ fn eval_group_by(inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolv
     let unit = Ready::of(unit, resolver);
     let (list, extra) = inputs.split_at_mut(1);
     let Some(items) = Items::of(take_given(&mut list[0])) else { return Slot::Absent };
-    let mut asks = Asks::handing(observer, fx, unit.unit());
+    let mut asks = Asks::naming(observer, fx, unit.unit());
     let (mut groups, mut pending, mut absent) = (std::collections::BTreeMap::<String, Vec<Value>>::new(), false, false);
     for (k, item) in items.enumerate() {
         if asks.stopped {
@@ -2958,17 +3005,28 @@ fn eval_group_by(inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolv
 /// replacer's decides which members are visited). The `k`th application asks at the node's path
 /// then `k`, in the walk's order.
 #[allow(clippy::too_many_arguments)]
-fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], leaf: &Unit, resolver: &impl Resolver, observer: &mut impl Observer, path: &mut Vec<u32>, fx: Option<&mut Did>, failed: &mut Failed) -> Slot {
+fn eval_json(
+    json: Json,
+    inputs: &mut [Option<Cow<'_, Value>>],
+    leaf: &Unit,
+    resolver: &impl Resolver,
+    observer: &mut impl Observer,
+    path: &mut Vec<u32>,
+    fx: Option<&mut Did>,
+    fails: Option<Fails>,
+    failed: &mut Option<Value>,
+) -> Slot {
     let params = &leaf.params[..];
     // A parse is reached by its trigger, last (the composite held it where that didn't arrive):
-    // handed nothing there, it fails (decision 2). Its function is handed the trigger only where
-    // it does something and so takes one.
+    // handed nothing there, its rule says its failure (decision 2). Its function is handed the
+    // trigger only where it does something and so takes one.
     let reached = json == Json::Parse && leaf.inputs.last().is_some_and(|p| p.name == crate::TRIGGER) && inputs.len() == leaf.inputs.len();
     let inputs = match reached {
         true => {
             let k = inputs.len() - 1;
             if inputs[..k].iter().any(Option::is_none) {
-                *failed = Failed::Nothing;
+                let given: SmallVec<[Option<&Value>; 4]> = inputs[..k].iter().map(|v| v.as_deref()).collect();
+                *failed = fails.and_then(|f| f.by_rule(params, &given, None));
                 return Slot::Absent;
             }
             let takes = function(params, resolver).is_some_and(|f| f.inputs.last().is_some_and(|p| p.name == crate::TRIGGER));
@@ -3012,8 +3070,9 @@ fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], leaf: &Unit, res
         Json::Parse => {
             let Value::Text(text) = first else { return Slot::Absent };
             let Some(parsed) = crate::json::parse(text) else {
-                // A text that isn't JSON: the parse failed, whatever its function would do.
-                *failed = Failed::Bad;
+                // A text that isn't JSON: the parse gave nothing on it, whatever its function
+                // would do, and its rule says that is its failure.
+                *failed = fails.and_then(|f| f.by_rule(params, &[Some(first)], None));
                 return Slot::Absent;
             };
             // Each answer stands where its value was, as deep as 64: what it built nests within
@@ -3133,6 +3192,7 @@ fn apply<'r>(unit: &Ready<'r>, args: &mut Args<'_>, resolver: &'r impl Resolver,
 /// What `eval` makes of item `k`'s application: evaluated at the node's path then `k`, its one
 /// output (or absent, as [`eval_one`]). A step ([`Observer::step`]), as a node is.
 fn at_item(k: usize, asks: &mut Asks, path: &mut Vec<u32>, eval: impl FnOnce(&mut Asks, &mut Vec<u32>) -> Slots) -> Slot {
+    let place = asks.place.take().unwrap_or(k);
     let Ok(k) = u32::try_from(k) else { return Slot::Absent };
     // Past an application that failed, none is made, whichever way the leaf walks its items: as
     // JavaScript's callback throws there, and the list method with it (S2 3).
@@ -3152,11 +3212,13 @@ fn at_item(k: usize, asks: &mut Asks, path: &mut Vec<u32>, eval: impl FnOnce(&mu
     // request its line below waits on), it may still come.
     asks.waiting = asks.fx.as_deref().and_then(|fx| fx.failed_at).is_some_and(|at| !matches!(outs.get(at as usize), Some(Slot::Value(_))) && outs.iter().any(|o| matches!(o, Slot::Pending)));
     // A function whose line fails outside a `try` gives its failure at its `failed` output: the
-    // leaf keeps the first, and applies nothing after it, as JavaScript's callback throws there
-    // and the list method with it (S2 3, [`Did::failure`]).
-    let failed = asks.fx.as_deref_mut().is_some_and(|fx| fx.failed(&mut outs));
+    // leaf keeps the first, naming its item where it applies its function to each, and applies
+    // nothing after it, as JavaScript's callback throws there and the list method with it (S2 3,
+    // [`Did::failure`]).
+    let named = asks.names.then_some(place);
+    let failed = asks.fx.as_deref_mut().is_some_and(|fx| fx.failed(&mut outs, named));
     let answer = at_answer(asks, &mut outs);
-    asks.stopped |= failed || (asks.stops && matches!(answer, Slot::Absent));
+    asks.stopped |= failed;
     answer
 }
 
@@ -3168,14 +3230,13 @@ fn at_answer(asks: &mut Asks, outs: &mut Slots) -> Slot {
         // its answer, its Effects are kept in the order applied.
         Some(fx) if !fx.ports.is_empty() => {
             let answer = if outs.is_empty() { Slot::Absent } else { std::mem::replace(&mut outs[0], Slot::Absent) };
-            if !fx.stopped {
-                for &p in &fx.ports {
-                    if let Some(Slot::Value(v)) = outs.get_mut(p as usize).map(|s| std::mem::replace(s, Slot::Absent)) {
-                        fx.made.push(v);
-                    }
+            // Each application's, up to and with the one that failed, past which none is made
+            // ([`at_item`]): JavaScript stops at the item whose function throws. One that gives
+            // nothing stops nothing (stage 3 step 7).
+            for &p in &fx.ports {
+                if let Some(Slot::Value(v)) = outs.get_mut(p as usize).map(|s| std::mem::replace(s, Slot::Absent)) {
+                    fx.made.push(v);
                 }
-                // JavaScript stops at the item whose function throws: nothing after it is made.
-                fx.stopped = matches!(answer, Slot::Absent);
             }
             answer
         }
@@ -3192,14 +3253,13 @@ fn at_answer(asks: &mut Asks, outs: &mut Slots) -> Slot {
 /// What a higher-order leaf ([`crate::PASSES_EXTRA`]) placed with a second output, `did`, hands
 /// out: the Effects its function's applications gave at their Effect outputs (a write, a send, a
 /// log line…, and what a list's function inside gave out the same way), in the order applied, up
-/// to and with the first application that gives nothing, where JavaScript's callback would have
-/// thrown. The leaf answers at its first output as it always does.
+/// to and with the first application that fails, as JavaScript's callback throws there. The leaf
+/// answers at its first output as it always does.
 #[derive(Default)]
 pub(crate) struct Did {
     made: Vec<Value>,
     /// The function's Effect outputs, after its answer.
     ports: SmallVec<[u32; 4]>,
-    stopped: bool,
     /// The function's [`crate::FAILED`] output, where a line of it can fail outside a `try`.
     failed_at: Option<u32>,
     /// The first failure an application gave there: the leaf's own, at its `failed` output.
@@ -3213,11 +3273,18 @@ impl Did {
         self.failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED).map(|i| i as u32);
     }
 
-    /// Whether the application whose outputs are `outs` failed: its failure taken, the first kept.
-    fn failed(&mut self, outs: &mut Slots) -> bool {
+    /// Whether the application whose outputs are `outs` failed: its failure taken, the first kept,
+    /// naming the item at `place` where the leaf applies its function to each item of a list
+    /// ([`crate::failed_at_item`]).
+    fn failed(&mut self, outs: &mut Slots, place: Option<usize>) -> bool {
         let Some(at) = self.failed_at else { return false };
         let Some(Slot::Value(v)) = outs.get_mut(at as usize).map(|s| std::mem::replace(s, Slot::Absent)) else { return false };
-        self.failure.get_or_insert(v);
+        if self.failure.is_none() {
+            self.failure = Some(match place {
+                Some(place) => crate::failed_at_item(v, place),
+                None => v,
+            });
+        }
         true
     }
 }
@@ -3227,11 +3294,11 @@ impl Did {
 /// A JSON leaf with its function ([`eval_json`]): its answer, its failure on its `failed` output
 /// where it is a `json_parse` given a text that isn't JSON, and what its function made on its
 /// `did` one when it has one, each at its own output.
-fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mut Failed) -> Slot) -> Slots {
+fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mut Option<Value>) -> Slot) -> Slots {
     let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
     let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED);
     let mut did = Did::default();
-    let mut failed = Failed::No;
+    let mut failed = None;
     let answer = run((did_at.is_some() || failed_at.is_some()).then_some(&mut did), &mut failed);
     let pending = answer == Slot::Pending;
     // Its function's first failure, where a line of it fails outside a `try`: the leaf's own, as
@@ -3240,7 +3307,7 @@ fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mu
     let thrown = if pending { None } else { did.failure.take() };
     let answer = if thrown.is_some() { Slot::Absent } else { answer };
     let mut outs: Slots = match kind.fails {
-        Some(fails) => fails.of_failed(unit, answer, failed),
+        Some(fails) => fails.slots(unit, answer, failed),
         None => {
             let mut outs: Slots = smallvec![answer];
             outs.resize(unit.outputs.len().max(1), Slot::Absent);
@@ -3304,12 +3371,25 @@ struct Asks<'a> {
     at_most: i64,
     /// What the leaf's applications make, kept where the leaf hands it out ([`Did`]).
     fx: Option<&'a mut Did>,
-    /// Whether the function applied does something (it takes a trigger): an application that
-    /// gives nothing then stops the leaf there, as JavaScript stops at the item whose callback
-    /// throws, so no item after it makes its starts, requests or writes.
+    /// Whether the function applied does something (it takes a trigger): its answer is its first
+    /// output, the others the answers of the calls it makes ([`at_answer`]).
     stops: bool,
-    /// Whether an application of such a function gave nothing.
+    /// Whether an application failed: the leaf applies nothing after it, as JavaScript stops at
+    /// the item whose callback throws, so no item after it makes its starts, requests or writes.
+    /// One that merely gives nothing stops nothing (stage 3 step 7): where JavaScript's callback
+    /// would throw the step fails now, so nothing is JavaScript's `undefined`, and its callback
+    /// goes on to the next item.
     stopped: bool,
+    /// Whether the failure an application hands out names its item ([`crate::failed_at_item`]):
+    /// a method applying its function to each item of a list. Not a comparator's (`sort_by`
+    /// compares two, in an order JavaScript leaves to the engine), a reviver's or a replacer's
+    /// (each given a key and a value, not an item), nor a fold's: the list it walks isn't always
+    /// the one written (`xs.reduce(f)` walks `xs` past its first item, the start;
+    /// `xs.reduceRight(f, s)` walks it reversed), so the place it counts would name another item.
+    names: bool,
+    /// The place in the list of the item applied next, where it isn't its application's order
+    /// (`findLast` from the end).
+    place: Option<usize>,
     /// Whether an application of a function that can fail waits, its failure not known yet: the
     /// items after it aren't applied in this round, as JavaScript calls the callback on the next
     /// item only once this one returned (S2 3). Each waits, its application not made, and is
@@ -3323,7 +3403,15 @@ const STEPS_TAKEN: u32 = 256;
 impl<'a> Asks<'a> {
     fn new(outside: &'a mut dyn Observer) -> Asks<'a> {
         let at_most = outside.held_at_most();
-        Asks { outside, taken: 0, at_most, fx: None, stops: false, stopped: false, waiting: false }
+        Asks { outside, taken: 0, at_most, fx: None, stops: false, stopped: false, names: false, place: None, waiting: false }
+    }
+
+    /// The same, keeping what applications of `unit` make where the leaf hands it out ([`Did`]),
+    /// for a method applying it to each item of a list: a failure it hands out names its item.
+    fn naming(outside: &'a mut dyn Observer, fx: Option<&'a mut Did>, unit: &Unit) -> Asks<'a> {
+        let mut asks = Asks::handing(outside, fx, unit);
+        asks.names = true;
+        asks
     }
 
     /// The same, keeping what applications of `unit` make where the leaf hands it out ([`Did`]).
@@ -3423,6 +3511,7 @@ fn eval_fold(inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolver: 
     let (head, extra) = inputs.split_at_mut(2);
     // A lent start is copied, and charged so ([`own_item`]).
     let Some(mut acc) = take_given(&mut head[0]).and_then(|start| own_item(start, observer)) else { return Slot::Absent };
+    // Its failure names no item ([`Asks::names`]).
     let mut asks = Asks::handing(observer, fx, unit.unit());
     // A list given to the fold gives each item to its application too.
     let Some(items) = Items::of(take_given(&mut head[1])) else { return Slot::Absent };
@@ -3558,9 +3647,15 @@ mod tests {
         ];
         // A throw fails with what it is handed, not fixed words: its own test below. A read of the
         // host's fails by what the host says (`read_failure`), not by what it is handed: its own
-        // test is holon's, which reads every kind off the host's source.
-        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n)).collect();
+        // test is holon's, which reads every kind off the host's source. A read of a part names
+        // what it reads, and a comparison the kinds it was handed: their own tests below.
+        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n) && !crate::is_part_read(n) && !crate::is_operator(n)).collect();
         assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), pure, "a case for every pure step that can fail, in the table's order");
+        // Each says its own failure by its leaf's rule, which both evaluators ask; a call and a
+        // read are answered by the host, and a throw's message is what it is handed.
+        for (name, _, _) in crate::CAN_FAIL {
+            assert_eq!(crate::failing(name).is_some(), pure.contains(name) || crate::is_part_read(name) || crate::is_operator(name), "{name}: a rule of its own exactly where it is a pure step that can fail");
+        }
         for (name, params, failing, passing) in cases {
             let base = crate::interface_of(name).unwrap();
             let unit = Unit { params: params.into_iter().chain(base.params.iter().cloned()).fold(Vec::<Param>::new(), |mut ps, p| {
@@ -3612,6 +3707,275 @@ mod tests {
                 assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} not reached: lazily and eagerly");
                 assert!(under.iter().all(Option::is_none), "{name} not reached: nothing, and no failure: {under:?}");
             }
+        }
+    }
+
+    /// **Guards:** a read of a part of a value (`field`, `lookup`, `get`: `a.name`, `a[key]`,
+    /// `xs[i]`), reached, fails where what it reads from is missing or null, as JavaScript throws a
+    /// TypeError there, in words that name the field (never a key or an index, which are values);
+    /// gives nothing, and no failure, for a part that isn't there or a value that has no parts (a
+    /// number, a text), as JavaScript gives undefined; never fails with its `missing` setting
+    /// `nothing` (`a?.name`); not reached, gives nothing and no failure. Alone, under a composite
+    /// and by the eager oracle.
+    /// **Why:** stage 3, step 4: a plain dot on a missing value fails, as JavaScript's does, where
+    /// it gave a quiet nothing that the lines below went on past.
+    /// **If it fails:** a read fails where JavaScript gives undefined, or gives nothing where it
+    /// throws, or an evaluator computes a read without its failure.
+    #[test]
+    fn a_read_of_a_part_fails_where_javascript_throws() {
+        let t = |s: &str| Value::Text(s.into());
+        let null = Value::Sum { arm: 1, payload: Box::new(Value::List(vec![])) };
+        let rec = |k: &str, v: Value| Value::Record(BTreeMap::from([(k.to_string(), v)]));
+        let empty = Value::Record(BTreeMap::new());
+        // Each read, its setting, what it is handed (`None` where nothing came) and what it gives:
+        // its value, and its failure's message.
+        type Case = (&'static str, &'static str, Vec<Option<Value>>, Option<Value>, Option<&'static str>);
+        let cases: Vec<Case> = vec![
+            ("field", "fail", vec![None], None, Some("cannot read \"amount\" of nothing")),
+            ("field", "fail", vec![Some(null.clone())], None, Some("cannot read \"amount\" of null")),
+            ("field", "fail", vec![Some(empty.clone())], None, None),
+            ("field", "fail", vec![Some(rec("amount", num(5.0)))], Some(num(5.0)), None),
+            ("field", "fail", vec![Some(rec("amount", null.clone()))], Some(null.clone()), None),
+            ("field", "fail", vec![Some(num(5.0))], None, None),
+            ("field", "fail", vec![Some(t("abc"))], None, None),
+            ("field", "nothing", vec![None], None, None),
+            ("field", "nothing", vec![Some(null.clone())], None, None),
+            ("field", "nothing", vec![Some(rec("amount", num(5.0)))], Some(num(5.0)), None),
+            ("lookup", "fail", vec![None, Some(t("amount"))], None, Some("cannot read a key of nothing")),
+            ("lookup", "fail", vec![None, None], None, Some("cannot read a key of nothing")),
+            ("lookup", "fail", vec![Some(null.clone()), Some(t("amount"))], None, Some("cannot read a key of null")),
+            ("lookup", "fail", vec![Some(rec("amount", num(5.0))), None], None, None),
+            ("lookup", "fail", vec![Some(rec("amount", num(5.0))), Some(t("amount"))], Some(num(5.0)), None),
+            ("lookup", "fail", vec![Some(empty.clone()), Some(t("amount"))], None, None),
+            ("lookup", "nothing", vec![None, Some(t("amount"))], None, None),
+            ("get", "fail", vec![None, Some(num(0.0))], None, Some("cannot read an item of nothing")),
+            ("get", "fail", vec![Some(null.clone()), Some(num(0.0))], None, Some("cannot read an item of null")),
+            ("get", "fail", vec![Some(Value::List(vec![t("a")])), Some(num(0.0))], Some(t("a")), None),
+            ("get", "fail", vec![Some(Value::List(vec![t("a")])), Some(num(3.0))], None, None),
+            ("get", "fail", vec![Some(Value::List(vec![t("a")])), None], None, None),
+            ("get", "nothing", vec![Some(null.clone()), Some(num(0.0))], None, None),
+            // What a method is called on (step 8): the value on, read as `x.toUpperCase` is.
+            ("called_on", "fail", vec![None], None, Some("cannot read \"toUpperCase\" of nothing")),
+            ("called_on", "fail", vec![Some(null.clone())], None, Some("cannot read \"toUpperCase\" of null")),
+            ("called_on", "fail", vec![Some(t("abc"))], Some(t("abc")), None),
+            ("called_on", "fail", vec![Some(empty.clone())], Some(empty.clone()), None),
+            ("called_on", "fail", vec![Some(num(0.0))], Some(num(0.0)), None),
+            ("called_on", "nothing", vec![None], None, None),
+            ("called_on", "nothing", vec![Some(null.clone())], None, None),
+            ("called_on", "nothing", vec![Some(t("abc"))], Some(t("abc")), None),
+        ];
+        for (name, missing, handed, value, message) in cases {
+            let base = crate::interface_of(name).unwrap();
+            let mut params: Vec<Param> = base.params.iter().filter(|p| p.name() != "missing").cloned().collect();
+            params.push(Param::frozen("missing", missing));
+            if name == "field" || name == "called_on" {
+                params.retain(|p| p.name() != "name");
+                params.push(Param::frozen("name", if name == "field" { "amount" } else { "toUpperCase" }));
+            }
+            let unit = Unit { params, ..base };
+            let failed = crate::failed_output(&unit).expect("a read gives its failure");
+            let mut r = MapResolver::new();
+            let h = r.insert(unit.clone()).unwrap();
+            let n_in = unit.inputs.len() as u32;
+            let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            let ways = |inputs: &[Option<Value>]| {
+                let alone = eval(&unit, inputs, &r).into_vec();
+                let under = eval(&root, inputs, &r).into_vec();
+                let eager = crate::eager::eval_eager(&unit, inputs, &r);
+                let eager_under = crate::eager::eval_eager(&root, inputs, &r);
+                assert_eq!(alone, under, "{name} ({missing}) on {inputs:?}: alone and under a composite");
+                assert_eq!(alone, eager, "{name} ({missing}) on {inputs:?}: lazily and eagerly");
+                assert_eq!(under, eager_under, "{name} ({missing}) on {inputs:?}: under a composite, lazily and eagerly");
+                alone
+            };
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
+            let reached: Vec<Option<Value>> = handed.iter().cloned().chain([Some(Value::Boolean(true))]).collect();
+            let outs = ways(&reached);
+            let failure = message.map(|m| crate::failure("TypeError", m));
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (value, failure), "{name} ({missing}) handed {handed:?}, reached");
+            // Not reached (its trigger wired and not arrived), as a flow runs it.
+            let mut held = reached.clone();
+            *held.last_mut().unwrap() = None;
+            let under = eval(&root, &held, &r).into_vec();
+            assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} ({missing}) not reached: lazily and eagerly");
+            assert!(under.iter().all(Option::is_none), "{name} ({missing}) handed {handed:?}, not reached: nothing, and no failure: {under:?}");
+        }
+    }
+
+    /// **Guards:** a comparison (`compare`: `<`, `<=`, `>`, `>=`; `strict_equals`: `===`),
+    /// reached, fails where its comparison can't be made, in words naming the kinds it was handed
+    /// (never a value): `compare` on a side missing or null, or on two values that aren't two
+    /// numbers or two texts; `strict_equals` only on two missing sides (one missing is `false`,
+    /// as JavaScript's `undefined === x`). Not reached, nothing and no failure. Alone, under a
+    /// composite and by the eager oracle.
+    /// **Why:** stage 3, step 5: a comparison that can't be made fails, where it gave a quiet
+    /// nothing a route answered 404 on (the design's decision 8; "Never equal", 2026-12-18).
+    /// **If it fails:** a comparison fails where it can be made, gives a quiet nothing where it
+    /// can't, or an evaluator computes one without its failure.
+    #[test]
+    fn a_comparison_that_cannot_be_made_fails() {
+        let t = |s: &str| Value::Text(s.into());
+        let null = Value::Sum { arm: 1, payload: Box::new(Value::List(vec![])) };
+        let b = Value::Boolean;
+        // Each comparison, its operator, what it is handed (`None` where nothing came) and what
+        // it gives: its value, and its failure's message.
+        type Case = (&'static str, &'static str, [Option<Value>; 2], Option<Value>, Option<&'static str>);
+        let cases: Vec<Case> = vec![
+            ("compare", ">", [Some(num(5.0)), Some(num(3.0))], Some(b(true)), None),
+            ("compare", "<=", [Some(num(5.0)), Some(num(3.0))], Some(b(false)), None),
+            ("compare", "<", [Some(t("a")), Some(t("b"))], Some(b(true)), None),
+            ("compare", ">", [None, Some(num(3.0))], None, Some("cannot compare nothing with a number")),
+            ("compare", ">", [Some(num(3.0)), None], None, Some("cannot compare a number with nothing")),
+            ("compare", ">", [None, None], None, Some("cannot compare nothing with nothing")),
+            ("compare", ">", [Some(null.clone()), Some(num(1.0))], None, Some("cannot compare null with a number")),
+            ("compare", ">", [Some(t("5000")), Some(num(1000.0))], None, Some("cannot compare a text with a number")),
+            ("compare", ">=", [Some(b(true)), Some(num(1.0))], None, Some("cannot compare a boolean with a number")),
+            ("compare", "<", [Some(Value::List(vec![])), Some(Value::Record(BTreeMap::new()))], None, Some("cannot compare a list with a record")),
+            ("strict_equals", "", [Some(t("a")), Some(t("a"))], Some(b(true)), None),
+            ("strict_equals", "", [Some(t("a")), Some(num(1.0))], Some(b(false)), None),
+            ("strict_equals", "", [None, Some(t("a"))], Some(b(false)), None),
+            ("strict_equals", "", [Some(null.clone()), None], Some(b(false)), None),
+            ("strict_equals", "", [None, None], None, Some("cannot compare nothing with nothing")),
+        ];
+        for (name, op, handed, value, message) in cases {
+            // `===` takes its reach and gives its failure as the translator places `a === b`, not
+            // as the catalog has it, which never fails.
+            if crate::REACHED_AS_PLACED.contains(&name) {
+                let catalog = crate::interface_of(name).unwrap();
+                assert!(crate::failed_output(&catalog).is_none() && !crate::takes_trigger(&catalog), "{name}: neither as the catalog has it");
+            }
+            let base = crate::interface_failing(name).unwrap();
+            let mut params = base.params.clone();
+            if !op.is_empty() {
+                params.retain(|p| p.name() != "op");
+                params.push(Param::frozen("op", op));
+            }
+            let unit = Unit { params, ..base };
+            let failed = crate::failed_output(&unit).expect("a comparison gives its failure");
+            let mut r = MapResolver::new();
+            let h = r.insert(unit.clone()).unwrap();
+            let n_in = unit.inputs.len() as u32;
+            let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            let ways = |inputs: &[Option<Value>]| {
+                let alone = eval(&unit, inputs, &r).into_vec();
+                let under = eval(&root, inputs, &r).into_vec();
+                let eager = crate::eager::eval_eager(&unit, inputs, &r);
+                let eager_under = crate::eager::eval_eager(&root, inputs, &r);
+                assert_eq!(alone, under, "{name} {op} on {inputs:?}: alone and under a composite");
+                assert_eq!(alone, eager, "{name} {op} on {inputs:?}: lazily and eagerly");
+                assert_eq!(under, eager_under, "{name} {op} on {inputs:?}: under a composite, lazily and eagerly");
+                alone
+            };
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
+            let reached: Vec<Option<Value>> = handed.iter().cloned().chain([Some(Value::Boolean(true))]).collect();
+            let outs = ways(&reached);
+            let failure = message.map(|m| crate::failure("TypeError", m));
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (value, failure), "{name} {op} handed {handed:?}, reached");
+            let mut held = reached.clone();
+            *held.last_mut().unwrap() = None;
+            let under = eval(&root, &held, &r).into_vec();
+            assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} {op} not reached: lazily and eagerly");
+            assert!(under.iter().all(Option::is_none), "{name} {op} handed {handed:?}, not reached: nothing, and no failure: {under:?}");
+        }
+    }
+
+    /// **Guards:** a calculation (`add`, `subtract`, `multiply`, `divide`, `remainder`, `power`),
+    /// reached, fails where it can't be made, in words naming the kinds it was handed (never a
+    /// value), or why two numbers gave none: a side missing or null, two kinds it can't calculate
+    /// with (`add` joins a text with a number, as JavaScript's `+`), a division by zero, a power
+    /// JavaScript gives NaN or Infinity for, a result past the largest number. Its sides are taken
+    /// left to right, as JavaScript's `1 + 2 + nothing` is. Not reached, nothing and no failure.
+    /// Alone, under a composite and by the eager oracle.
+    /// **Why:** stage 3, step 6: a calculation that can't be made fails, where it gave a quiet
+    /// nothing a route answered 404 on (the design's decision 8, the owner 2026-11-24, "Yes, it
+    /// fails"; a flow has no NaN and no Infinity).
+    /// **If it fails:** a calculation fails where it can be made, gives a quiet nothing where it
+    /// can't, names the wrong sides, or an evaluator computes one without its failure.
+    #[test]
+    fn a_calculation_that_cannot_be_made_fails() {
+        let t = |s: &str| Value::Text(s.into());
+        let null = Value::Sum { arm: 1, payload: Box::new(Value::List(vec![])) };
+        let big = f64::MAX;
+        // Each calculation, what it is handed (`None` where nothing came) and what it gives: its
+        // value, and its failure's message.
+        type Case = (&'static str, Vec<Option<Value>>, Option<Value>, Option<&'static str>);
+        let cases: Vec<Case> = vec![
+            ("add", vec![Some(num(2.0)), Some(num(3.0))], Some(num(5.0)), None),
+            ("add", vec![Some(t("a")), Some(num(1.0))], Some(t("a1")), None),
+            ("add", vec![Some(num(1.0)), Some(num(2.0)), Some(t("a"))], Some(t("3a")), None),
+            ("add", vec![Some(num(1.0)), None], None, Some("cannot add a number and nothing")),
+            ("add", vec![None, Some(num(1.0))], None, Some("cannot add nothing and a number")),
+            ("add", vec![Some(null.clone()), Some(num(1.0))], None, Some("cannot add null and a number")),
+            ("add", vec![Some(num(1.0)), Some(Value::Boolean(true))], None, Some("cannot add a number and a boolean")),
+            ("add", vec![Some(Value::List(vec![])), Some(num(1.0))], None, Some("cannot add a list and a number")),
+            ("add", vec![Some(num(1.0)), Some(num(2.0)), None], None, Some("cannot add a number and nothing")),
+            ("add", vec![Some(num(big)), Some(num(big))], None, Some("cannot add: the result is too large")),
+            ("subtract", vec![Some(num(5.0)), Some(num(3.0))], Some(num(2.0)), None),
+            ("subtract", vec![Some(num(5.0)), None], None, Some("cannot subtract nothing from a number")),
+            ("subtract", vec![Some(t("5")), Some(num(1.0))], None, Some("cannot subtract a number from a text")),
+            ("subtract", vec![Some(num(-big)), Some(num(big))], None, Some("cannot subtract: the result is too large")),
+            ("multiply", vec![Some(num(2.0)), Some(num(3.0)), Some(num(4.0))], Some(num(24.0)), None),
+            ("multiply", vec![Some(num(2.0)), Some(t("3"))], None, Some("cannot multiply a number and a text")),
+            ("multiply", vec![None, Some(num(-1.0))], None, Some("cannot multiply nothing and a number")),
+            ("multiply", vec![Some(num(big)), Some(num(2.0))], None, Some("cannot multiply: the result is too large")),
+            ("divide", vec![Some(num(6.0)), Some(num(3.0))], Some(num(2.0)), None),
+            ("divide", vec![Some(num(1.0)), Some(num(0.0))], None, Some("cannot divide a number by zero")),
+            ("divide", vec![Some(num(1.0)), Some(null.clone())], None, Some("cannot divide a number by null")),
+            ("divide", vec![Some(num(big)), Some(num(0.5))], None, Some("cannot divide: the result is too large")),
+            ("remainder", vec![Some(num(5.0)), Some(num(3.0))], Some(num(2.0)), None),
+            ("remainder", vec![Some(num(5.0)), Some(num(0.0))], None, Some("cannot divide a number by zero")),
+            ("negate", vec![Some(num(5.0))], Some(num(-5.0)), None),
+            ("negate", vec![Some(num(-0.5))], Some(num(0.5)), None),
+            ("negate", vec![None], None, Some("cannot negate nothing")),
+            ("negate", vec![Some(null.clone())], None, Some("cannot negate null")),
+            ("negate", vec![Some(t("3"))], None, Some("cannot negate a text")),
+            ("power", vec![Some(num(2.0)), Some(num(10.0))], Some(num(1024.0)), None),
+            ("power", vec![Some(num(0.0)), Some(num(-1.0))], None, Some("cannot raise zero to a negative power")),
+            ("power", vec![Some(num(-8.0)), Some(num(0.5))], None, Some("cannot raise a negative number to a fraction")),
+            ("power", vec![Some(num(10.0)), Some(num(400.0))], None, Some("cannot raise: the result is too large")),
+            ("power", vec![Some(t("2")), Some(num(2.0))], None, Some("cannot raise a text to a number")),
+        ];
+        for (name, handed, value, message) in cases {
+            let mut unit = crate::interface_of(name).unwrap();
+            assert!(crate::takes_trigger(&unit) && crate::failed_output(&unit).is_some(), "{name}: takes its reach and gives its failure as the catalog has it");
+            // A variadic one grows its inputs before its reach, as the "+" does.
+            while unit.inputs.len() - 1 < handed.len() {
+                let names: Vec<&str> = unit.inputs[..unit.inputs.len() - 1].iter().map(|p| p.name.as_str()).collect();
+                let next = crate::validate::next_port_name(&names);
+                let at = unit.inputs.len() - 1;
+                unit.inputs.insert(at, Port { name: next, ty: Type::Any });
+            }
+            let failed = crate::failed_output(&unit).expect("a calculation gives its failure");
+            let mut r = MapResolver::new();
+            let h = r.insert(unit.clone()).unwrap();
+            let n_in = unit.inputs.len() as u32;
+            let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            let ways = |inputs: &[Option<Value>]| {
+                let alone = eval(&unit, inputs, &r).into_vec();
+                let under = eval(&root, inputs, &r).into_vec();
+                let eager = crate::eager::eval_eager(&unit, inputs, &r);
+                let eager_under = crate::eager::eval_eager(&root, inputs, &r);
+                assert_eq!(alone, under, "{name} on {inputs:?}: alone and under a composite");
+                assert_eq!(alone, eager, "{name} on {inputs:?}: lazily and eagerly");
+                assert_eq!(under, eager_under, "{name} on {inputs:?}: under a composite, lazily and eagerly");
+                alone
+            };
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
+            let reached: Vec<Option<Value>> = handed.iter().cloned().chain([Some(Value::Boolean(true))]).collect();
+            let outs = ways(&reached);
+            let failure = message.map(|m| crate::failure("TypeError", m));
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (value, failure), "{name} handed {handed:?}, reached");
+            let mut held = reached.clone();
+            *held.last_mut().unwrap() = None;
+            let under = eval(&root, &held, &r).into_vec();
+            assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} not reached: lazily and eagerly");
+            assert!(under.iter().all(Option::is_none), "{name} handed {handed:?}, not reached: nothing, and no failure: {under:?}");
         }
     }
 
@@ -3892,13 +4256,20 @@ mod tests {
     /// shared through a pass-through guard (a `guard` on a `const` `true`, as the language
     /// shares an input). Each: the unit, its children, its edges, its outputs' count, and the
     /// children that are a guard's condition.
-    fn random_composites(r: &mut MapResolver, count: usize, mut each: impl FnMut(&Unit, &[Hash], &[Edge], usize, &[u32])) {
+    fn random_composites(r: &mut MapResolver, count: usize, each: impl FnMut(&Unit, &[Hash], &[Edge], usize, &[u32])) {
+        random_composites_with(r, count, false, each)
+    }
+
+    /// [`random_composites`], with `coalesce`s among the children where `coalesces` says.
+    fn random_composites_with(r: &mut MapResolver, count: usize, coalesces: bool, mut each: impl FnMut(&Unit, &[Hash], &[Edge], usize, &[u32])) {
         let leaves = [
             r.insert(prim("subtract", 2, Type::Number)).unwrap(),
             r.insert(prim("add", 2, Type::Number)).unwrap(),
             r.insert(prim("divide", 2, Type::Number)).unwrap(),
             r.insert(prim("guard", 2, Type::Number)).unwrap(),
+            r.insert(prim("coalesce", 2, Type::Number)).unwrap(),
         ];
+        let kinds = if coalesces { 5 } else { 4 };
         let truth = r
             .insert(Unit {
                 body: UnitBody::Primitive { name: "const".into() },
@@ -3916,7 +4287,7 @@ mod tests {
         };
         for _ in 0..count {
             let n = 1 + next(8) as usize;
-            let mut children: Vec<Hash> = (0..n).map(|_| leaves[next(4) as usize]).collect();
+            let mut children: Vec<Hash> = (0..n).map(|_| leaves[next(kinds) as usize]).collect();
             // A random order: a child takes inputs only from children before it in it.
             let mut rank: Vec<usize> = (0..n).collect();
             for i in (1..n).rev() {
@@ -3985,6 +4356,29 @@ mod tests {
             walk_and_plan_agree(unit, children, edges, *n_out, &r, Events::default);
         }
         assert!(guarded > 1000, "pass-throughs tried: {guarded}");
+    }
+
+    /// **Guards:** a composite whose choices are pass-throughs and `coalesce`s has a plan, and run
+    /// down it does what the walk does: the same events in the same order, and the same
+    /// outputs, on 3,000 random graphs, a `coalesce`'s first side a value in some (the plan
+    /// hands the run to the walk there) and absent in others (unwired, or a division by zero).
+    /// **Why:** stage 3 step 6: a function with two steps that can fail folds their failures with
+    /// `coalesce`s (`(x) => ({ sq: (x - mean) * (x - mean) })`), which left a `map`'s or `fold`'s
+    /// function walked, correct but slower.
+    /// **If it fails:** a plan pulls a `coalesce`'s second side where the walk wouldn't, or
+    /// takes it otherwise.
+    #[test]
+    fn a_coalesce_is_planned_and_runs_as_walked() {
+        let mut r = MapResolver::new();
+        let mut cases = Vec::new();
+        random_composites_with(&mut r, 3000, true, |u, c, e, n, _| cases.push((u.clone(), c.to_vec(), e.to_vec(), n)));
+        let coalesce = r.insert(prim("coalesce", 2, Type::Number)).unwrap();
+        let mut tried = 0;
+        for (unit, children, edges, n_out) in &cases {
+            tried += usize::from(children.contains(&coalesce));
+            walk_and_plan_agree(unit, children, edges, *n_out, &r, Events::default);
+        }
+        assert!(tried > 1000, "with a coalesce: {tried}");
     }
 
     /// A resolver that keeps each composite's children resolved, as the server's does (holon's
@@ -4260,7 +4654,6 @@ mod tests {
         let x = Value::Text("x".into());
         for (name, present) in [
             ("and", t.clone()),
-            ("or", Value::Boolean(false)),
             ("add", num(1.0)),
             ("multiply", num(2.0)),
             ("concat", x.clone()),
@@ -4271,6 +4664,11 @@ mod tests {
             assert_eq!(eval(&leaf, &[None, Some(present)], &r).into_vec(), vec![None], "{name}(<absent>, v)");
             assert_eq!(eval(&leaf, &[None, None], &r).into_vec(), vec![None], "{name}(<absent>, <absent>)");
         }
+        // `or` is JavaScript's `||`: an absent input counts as false, so it goes on past it.
+        let or = prim("or", 2, Type::Any);
+        assert_eq!(eval(&or, &[Some(Value::Boolean(false)), None], &r).into_vec(), vec![None], "or(false, <absent>)");
+        assert_eq!(eval(&or, &[None, Some(Value::Boolean(false))], &r).into_vec(), vec![Some(Value::Boolean(false))], "or(<absent>, false)");
+        assert_eq!(eval(&or, &[None, None], &r).into_vec(), vec![None], "or(<absent>, <absent>)");
         // Inside a composite, an unwired declared port is absent too.
         let mut r = MapResolver::new();
         let hand = r.insert(prim("and", 2, Type::Boolean)).unwrap();
@@ -5721,20 +6119,29 @@ mod tests {
         assert_eq!(choice_next("coalesce", &[Some(Slot::Absent), None]), Some(Choice::Need(1)));
         assert_eq!(choice_next("coalesce", &[Some(Slot::Absent), Some(Slot::Pending)]), Some(Choice::Done(Slot::Pending)));
         assert_eq!(choice_next("coalesce", &[Some(Slot::Pending), None]), Some(Choice::Done(Slot::Pending)));
-        // `and` and `or`: in order, each input only while those before haven't decided.
+        // `and` and `or`, JavaScript's `&&` and `||`: in order, each input only while those before
+        // haven't decided, and the one that decides, of any kind, or the last, passed on. An
+        // absent input counts as false.
         let (b, a, p) = (|x: bool| Some(Slot::Value(Value::Boolean(x))), Some(Slot::Absent), Some(Slot::Pending));
+        let s = |x: &str| Some(Slot::Value(Value::Text(x.into())));
         assert_eq!(choice_next("and", &[None, None, None]), Some(Choice::Need(0)));
         assert_eq!(choice_next("and", &[b(true), None, None]), Some(Choice::Need(1)));
         assert_eq!(choice_next("and", &[b(false), None, None]), Some(Choice::Done(Slot::Value(Value::Boolean(false)))), "false decides");
         assert_eq!(choice_next("and", &[b(true), b(true), b(true)]), Some(Choice::Done(Slot::Value(Value::Boolean(true)))));
-        assert_eq!(choice_next("and", &[b(true), a.clone(), None]), Some(Choice::Done(Slot::Absent)), "an absent input reached");
+        assert_eq!(choice_next("and", &[b(true), a.clone(), None]), Some(Choice::Done(Slot::Absent)), "an absent input reached decides");
         assert_eq!(choice_next("and", &[a.clone(), None]), Some(Choice::Done(Slot::Absent)));
-        assert_eq!(choice_next("and", &[b(true), v.clone()]), Some(Choice::Done(Slot::Absent)), "an input not a boolean");
+        assert_eq!(choice_next("and", &[b(true), v.clone()]), Some(Choice::Done(Slot::Value(num(1.0)))), "the last, whatever its kind");
+        assert_eq!(choice_next("and", &[s("yes"), None]), Some(Choice::Need(1)), "a text that isn't empty counts as true");
+        assert_eq!(choice_next("and", &[Some(Slot::Value(num(0.0))), None]), Some(Choice::Done(Slot::Value(num(0.0)))), "0 counts as false, and is passed on");
         assert_eq!(choice_next("and", &[p.clone(), None]), Some(Choice::Done(Slot::Pending)));
         assert_eq!(choice_next("or", &[b(false), None]), Some(Choice::Need(1)));
         assert_eq!(choice_next("or", &[b(true), None]), Some(Choice::Done(Slot::Value(Value::Boolean(true)))), "true decides");
         assert_eq!(choice_next("or", &[b(false), b(false)]), Some(Choice::Done(Slot::Value(Value::Boolean(false)))));
-        assert_eq!(choice_next("or", &[b(false), a]), Some(Choice::Done(Slot::Absent)));
+        assert_eq!(choice_next("or", &[b(false), a.clone()]), Some(Choice::Done(Slot::Absent)));
+        assert_eq!(choice_next("or", &[a.clone(), None]), Some(Choice::Need(1)), "absent counts as false: on to the next");
+        assert_eq!(choice_next("or", &[a, s("anonymous")]), Some(Choice::Done(Slot::Value(Value::Text("anonymous".into())))));
+        assert_eq!(choice_next("or", &[s(""), s("none")]), Some(Choice::Done(Slot::Value(Value::Text("none".into())))), "an empty text counts as false");
+        assert_eq!(choice_next("or", &[s("ann"), None]), Some(Choice::Done(Slot::Value(Value::Text("ann".into())))));
         assert_eq!(choice_next("or", &[b(false), p]), Some(Choice::Done(Slot::Pending)));
         assert_eq!(choice_next("add", &[None, None]), None);
     }

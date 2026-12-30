@@ -38,8 +38,9 @@ async function toSlack(event) {
 
 route.post("/stripe", async (req) => {
   const event = fromStripe(req)
+  if (event === undefined) return status(400)
   const posted = await toSlack(event)
-  return posted ?? status(400)
+  return posted
 })
 ```
 
@@ -52,7 +53,7 @@ route.post("/stripe", async (req) => {
   is `async`, as a route is. The host is imported by name, so it is in the permissions; the path
   of the webhook URL is a secret, because anyone who has it can post to your channel.
 - `return posted` answers Stripe with Slack's status. When the signature doesn't verify, `event`
-  has no value, so nothing is posted, and the route answers 400.
+  has no value: the route checks that first and answers 400, so nothing is posted.
 
 ## 1. Make a Slack incoming webhook
 
@@ -124,7 +125,7 @@ Switch the flow's tab to **view**. Each delivery is a run in the **Log**. Pick o
 - the call to `hooks.slack.com` and Slack's answer, between rounds;
 - what the route answered: `200`.
 
-**✓ replay reproduces the run**: the editor ran the flow again from the log and got the same.
+**✓ replayed, the run gives what its record says**: the editor ran the flow again from the log and got the same.
 
 ## 7. A failure, and finding it
 

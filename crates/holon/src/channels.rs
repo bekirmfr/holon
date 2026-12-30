@@ -42,6 +42,9 @@ pub(crate) fn handle_get_channels(state: &AppState, slug: &str) -> rouille::Resp
 /// What a run's failure says when its packs were past its limits (it did nothing).
 pub(crate) const SEND_FAILED: &str = "packs not sent: ";
 
+/// What a route's caller is told of a run whose packs were past its limits (listeners.rs).
+pub(crate) const PAST_LIMITS_TOLD: &str = "this flow's packs were past its channel limits: its run log says why";
+
 /// Limits on a deployment's channels: the host's, like the file limits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ChannelLimits {
@@ -391,16 +394,25 @@ fn channel_named(capability: &str) -> Option<String> {
 
 /// Why a run's packs are past its limits, if they are: too many, one too large, or one with no
 /// JSON form.
-pub(crate) fn past_pack_limits(performed: &[(Capability, Value)], limits: &ChannelLimits) -> Option<String> {
+///
+/// The words for the first two changed (the owner's answer 3, 2026-12-27: "Yes, reword"): a new
+/// record keeps the first of each pair, and one kept before keeps the second, for the same limit
+/// and numbers, which its run is taken in too (`firing::Past::says`).
+pub(crate) fn past_pack_limits(performed: &[(Capability, Value)], limits: &ChannelLimits) -> Option<firing::Past> {
+    let past = |limit: &'static str, max: Option<u64>, (why, older): (String, Option<String>)| firing::Past { limit, max, queue: None, why, own: max.is_none(), after: 0, said: SEND_FAILED, older };
     let packs: Vec<&Value> = performed.iter().filter(|(c, _)| matches!(c, Capability::ChannelSend(_))).map(|(_, p)| p).collect();
     if packs.len() as u64 > limits.max_packs_per_run {
-        return Some(format!("{} packs, more than max_packs_per_run ({})", packs.len(), limits.max_packs_per_run));
+        let (n, most) = (packs.len(), limits.max_packs_per_run);
+        let words = (format!("it sends {n} packs, more than the {most} a run may (max_packs_per_run)"), Some(format!("{n} packs, more than max_packs_per_run ({most})")));
+        return Some(past("max_packs_per_run", Some(most), words));
     }
     for p in packs {
         match holon_core::stringify_json(p) {
-            None => return Some("a pack has no JSON form".into()),
+            None => return Some(past("pack_json", None, ("a pack has no JSON form".into(), None))),
             Some(json) if json.len() as u64 > limits.max_pack_bytes => {
-                return Some(format!("a pack of {} bytes, more than max_pack_bytes ({})", json.len(), limits.max_pack_bytes));
+                let (n, most) = (json.len(), limits.max_pack_bytes);
+                let words = (format!("a pack holds {n} bytes, more than the {most} a pack may (max_pack_bytes)"), Some(format!("a pack of {n} bytes, more than max_pack_bytes ({most})")));
+                return Some(past("max_pack_bytes", Some(most), words));
             }
             Some(_) => {}
         }
@@ -524,7 +536,7 @@ mod tests {
         let limits = ChannelLimits { max_pack_bytes: 8, max_packs_per_run: 2, ..ChannelLimits::defaults() };
         let send = |v: Value| (Capability::ChannelSend("u".into()), v);
         assert_eq!(past_pack_limits(&[send(Value::Number(1.0)), send(Value::Number(2.0))], &limits), None);
-        assert!(past_pack_limits(&vec![send(Value::Number(1.0)); 3], &limits).unwrap().contains("max_packs_per_run"));
-        assert!(past_pack_limits(&[send(Value::Text("a long text".into()))], &limits).unwrap().contains("max_pack_bytes"));
+        assert!(past_pack_limits(&vec![send(Value::Number(1.0)); 3], &limits).unwrap().why.contains("max_packs_per_run"));
+        assert!(past_pack_limits(&[send(Value::Text("a long text".into()))], &limits).unwrap().why.contains("max_pack_bytes"));
     }
 }

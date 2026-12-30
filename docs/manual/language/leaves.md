@@ -13,7 +13,7 @@ last record (see [Calls](reference.md#calls)). Many are written another way (`a 
 
 These touch nothing outside: given the same inputs, they always give the same output.
 
-[`const`](#const) · [`add`](#add) · [`multiply`](#multiply) · [`subtract`](#subtract) · [`divide`](#divide) · [`compare`](#compare) · [`and`](#and) · [`or`](#or) · [`not`](#not) · [`select`](#select) · [`cons`](#cons) · [`head`](#head) · [`tail`](#tail) · [`is_empty`](#is_empty) · [`fold`](#fold) · [`map`](#map) · [`math`](#math) · [`max`](#max) · [`min`](#min) · [`aggregate`](#aggregate) · [`atan2`](#atan2) · [`power`](#power) · [`remainder`](#remainder) · [`bitwise`](#bitwise) · [`number_test`](#number_test) · [`to_number`](#to_number) · [`number_format`](#number_format) · [`concat`](#concat) · [`uppercase`](#uppercase) · [`lowercase`](#lowercase) · [`text_length`](#text_length) · [`slice`](#slice) · [`index_of`](#index_of) · [`split`](#split) · [`text_at`](#text_at) · [`code_at`](#code_at) · [`from_codes`](#from_codes) · [`text_contains`](#text_contains) · [`trim`](#trim) · [`pad`](#pad) · [`repeat`](#repeat) · [`replace`](#replace) · [`normalize`](#normalize) · [`uri_encode`](#uri_encode) · [`uri_decode`](#uri_decode) · [`is_well_formed`](#is_well_formed) · [`list`](#list) · [`get`](#get) · [`append`](#append) · [`extend`](#extend) · [`length`](#length) · [`sum`](#sum) · [`join`](#join) · [`at`](#at) · [`indices`](#indices) · [`entries`](#entries) · [`any`](#any) · [`all`](#all) · [`filter`](#filter) · [`find`](#find) · [`find_index`](#find_index) · [`find_last`](#find_last) · [`find_last_index`](#find_last_index) · [`sort_by`](#sort_by) · [`includes`](#includes) · [`last_index_of`](#last_index_of) · [`reverse`](#reverse) · [`to_spliced`](#to_spliced) · [`with_item`](#with_item) · [`fill`](#fill) · [`copy_within`](#copy_within) · [`sort`](#sort) · [`flat`](#flat) · [`is_list`](#is_list) · [`unique`](#unique) · [`range`](#range) · [`pair`](#pair) · [`some`](#some) · [`none`](#none) · [`record`](#record) · [`field`](#field) · [`with_field`](#with_field) · [`without_field`](#without_field) · [`keys`](#keys) · [`lookup`](#lookup) · [`insert`](#insert) · [`remove`](#remove) · [`values`](#values) · [`from_entries`](#from_entries) · [`merge`](#merge) · [`has`](#has) · [`group_by`](#group_by) · [`same_value`](#same_value) · [`type_of`](#type_of) · [`json_parse`](#json_parse) · [`json_stringify`](#json_stringify) · [`date_part`](#date_part) · [`date_utc`](#date_utc) · [`date_set`](#date_set) · [`date_text`](#date_text) · [`date_parse`](#date_parse) · [`date_add`](#date_add) · [`business_day_add`](#business_day_add) · [`business_days_between`](#business_days_between) · [`is_business_day`](#is_business_day) · [`sha256`](#sha256) · [`hmac_sha256`](#hmac_sha256) · [`hex`](#hex) · [`base64`](#base64) · [`secure_equals`](#secure_equals) · [`text_to_bytes`](#text_to_bytes) · [`bytes_to_text`](#bytes_to_text) · [`bytes_length`](#bytes_length) · [`bytes_concat`](#bytes_concat) · [`bytes_to_list`](#bytes_to_list) · [`list_to_bytes`](#list_to_bytes) · [`decimal_add`](#decimal_add) · [`decimal_sub`](#decimal_sub) · [`decimal_mul`](#decimal_mul) · [`decimal_div`](#decimal_div) · [`decimal_round`](#decimal_round) · [`decimal_sum`](#decimal_sum) · [`decimal_compare`](#decimal_compare) · [`csv_parse`](#csv_parse) · [`csv_format`](#csv_format) · [`xml_parse`](#xml_parse) · [`xml_format`](#xml_format) · [`xml_find`](#xml_find) · [`xml_text`](#xml_text) · [`xml_attribute`](#xml_attribute) · [`gzip`](#gzip) · [`gunzip`](#gunzip) · [`zip`](#zip) · [`unzip`](#unzip) · [`jwt_verify`](#jwt_verify) · [`jwt_decode`](#jwt_decode) · [`pgp_encrypt`](#pgp_encrypt) · [`pgp_verify`](#pgp_verify) · [`pgp_key`](#pgp_key) · [`to_text`](#to_text) · [`as_text`](#as_text) · [`is_truthy`](#is_truthy) · [`guard`](#guard) · [`default`](#default) · [`has_value`](#has_value) · [`coalesce`](#coalesce) · [`equals`](#equals) · [`fail`](#fail)
+[`const`](#const) · [`add`](#add) · [`multiply`](#multiply) · [`subtract`](#subtract) · [`divide`](#divide) · [`compare`](#compare) · [`and`](#and) · [`or`](#or) · [`not`](#not) · [`select`](#select) · [`cons`](#cons) · [`head`](#head) · [`tail`](#tail) · [`is_empty`](#is_empty) · [`fold`](#fold) · [`map`](#map) · [`math`](#math) · [`max`](#max) · [`min`](#min) · [`aggregate`](#aggregate) · [`atan2`](#atan2) · [`power`](#power) · [`remainder`](#remainder) · [`negate`](#negate) · [`bitwise`](#bitwise) · [`number_test`](#number_test) · [`to_number`](#to_number) · [`number_format`](#number_format) · [`concat`](#concat) · [`uppercase`](#uppercase) · [`lowercase`](#lowercase) · [`text_length`](#text_length) · [`slice`](#slice) · [`index_of`](#index_of) · [`split`](#split) · [`text_at`](#text_at) · [`code_at`](#code_at) · [`from_codes`](#from_codes) · [`text_contains`](#text_contains) · [`trim`](#trim) · [`pad`](#pad) · [`repeat`](#repeat) · [`replace`](#replace) · [`normalize`](#normalize) · [`uri_encode`](#uri_encode) · [`uri_decode`](#uri_decode) · [`is_well_formed`](#is_well_formed) · [`list`](#list) · [`get`](#get) · [`append`](#append) · [`extend`](#extend) · [`length`](#length) · [`sum`](#sum) · [`join`](#join) · [`at`](#at) · [`indices`](#indices) · [`entries`](#entries) · [`any`](#any) · [`all`](#all) · [`filter`](#filter) · [`find`](#find) · [`find_index`](#find_index) · [`find_last`](#find_last) · [`find_last_index`](#find_last_index) · [`sort_by`](#sort_by) · [`includes`](#includes) · [`last_index_of`](#last_index_of) · [`reverse`](#reverse) · [`to_spliced`](#to_spliced) · [`with_item`](#with_item) · [`fill`](#fill) · [`copy_within`](#copy_within) · [`sort`](#sort) · [`flat`](#flat) · [`is_list`](#is_list) · [`unique`](#unique) · [`range`](#range) · [`pair`](#pair) · [`some`](#some) · [`none`](#none) · [`record`](#record) · [`field`](#field) · [`with_field`](#with_field) · [`without_field`](#without_field) · [`keys`](#keys) · [`lookup`](#lookup) · [`insert`](#insert) · [`remove`](#remove) · [`values`](#values) · [`from_entries`](#from_entries) · [`merge`](#merge) · [`has`](#has) · [`group_by`](#group_by) · [`same_value`](#same_value) · [`type_of`](#type_of) · [`json_parse`](#json_parse) · [`json_stringify`](#json_stringify) · [`date_part`](#date_part) · [`date_utc`](#date_utc) · [`date_set`](#date_set) · [`date_text`](#date_text) · [`date_parse`](#date_parse) · [`date_add`](#date_add) · [`business_day_add`](#business_day_add) · [`business_days_between`](#business_days_between) · [`is_business_day`](#is_business_day) · [`sha256`](#sha256) · [`hmac_sha256`](#hmac_sha256) · [`hex`](#hex) · [`base64`](#base64) · [`secure_equals`](#secure_equals) · [`text_to_bytes`](#text_to_bytes) · [`bytes_to_text`](#bytes_to_text) · [`bytes_length`](#bytes_length) · [`bytes_concat`](#bytes_concat) · [`bytes_to_list`](#bytes_to_list) · [`list_to_bytes`](#list_to_bytes) · [`decimal_add`](#decimal_add) · [`decimal_sub`](#decimal_sub) · [`decimal_mul`](#decimal_mul) · [`decimal_div`](#decimal_div) · [`decimal_round`](#decimal_round) · [`decimal_sum`](#decimal_sum) · [`decimal_compare`](#decimal_compare) · [`csv_parse`](#csv_parse) · [`csv_format`](#csv_format) · [`xml_parse`](#xml_parse) · [`xml_format`](#xml_format) · [`xml_find`](#xml_find) · [`xml_text`](#xml_text) · [`xml_attribute`](#xml_attribute) · [`gzip`](#gzip) · [`gunzip`](#gunzip) · [`zip`](#zip) · [`unzip`](#unzip) · [`jwt_verify`](#jwt_verify) · [`jwt_decode`](#jwt_decode) · [`pgp_encrypt`](#pgp_encrypt) · [`pgp_verify`](#pgp_verify) · [`pgp_key`](#pgp_key) · [`to_text`](#to_text) · [`as_text`](#as_text) · [`is_truthy`](#is_truthy) · [`guard`](#guard) · [`default`](#default) · [`has_value`](#has_value) · [`drop_null`](#drop_null) · [`called_on`](#called_on) · [`coalesce`](#coalesce) · [`equals`](#equals) · [`strict_equals`](#strict_equals) · [`fail`](#fail)
 
 ### `const`
 
@@ -26,58 +26,58 @@ A fixed value set on the node: a number, true or false, text, or JSON. The type 
 ### `add`
 
 ```
-add(a: Any, b: Any) -> out: Any
+add(a: Any, b: Any, trigger: Any) -> out: Any, failed: Record
 ```
 
-Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +.
+Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +. Reached with a side missing or null, or one it can't add (a list, a boolean beside numbers), it fails ("cannot add a number and nothing"), as it does past the largest number.
 
 ### `multiply`
 
 ```
-multiply(a: Number, b: Number) -> out: Number
+multiply(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-Multiplies its numbers. Takes more inputs with +.
+Multiplies its numbers. Takes more inputs with +. Reached with a side missing, null or not a number, it fails ("cannot multiply a number and a text"), where JavaScript would convert.
 
 ### `subtract`
 
 ```
-subtract(a: Number, b: Number) -> out: Number
+subtract(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-Subtracts b from a: a − b.
+Subtracts b from a: a − b. Reached with a side missing, null or not a number, it fails ("cannot subtract nothing from a number").
 
 ### `divide`
 
 ```
-divide(a: Number, b: Number) -> out: Number
+divide(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-Divides a by b: a ÷ b. Dividing by zero produces nothing.
+Divides a by b: a ÷ b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero"), where JavaScript gives Infinity.
 
 ### `compare`
 
 ```
-compare(a: Any, b: Any) -> out: Boolean  {op: =}
+compare(a: Any, b: Any, trigger: Any) -> out: Boolean, failed: Record  {op: =}
 ```
 
-Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false.
+Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false. Reached with a side missing or null, or two values of other kinds (a text and a number), it fails ("cannot compare a text with a number"), where JavaScript would convert.
 
 ### `and`
 
 ```
-and(a: Boolean, b: Boolean) -> out: Boolean
+and(a: Any, b: Any) -> out: Any
 ```
 
-True when every input is true. Read in order, as JavaScript's && is: the first false decides, and the inputs after it aren't run. Takes more inputs with +.
+JavaScript's &&: the first input that counts as false (false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.
 
 ### `or`
 
 ```
-or(a: Boolean, b: Boolean) -> out: Boolean
+or(a: Any, b: Any) -> out: Any
 ```
 
-True when any input is true. Read in order, as JavaScript's || is: the first true decides, and the inputs after it aren't run. Takes more inputs with +.
+JavaScript's ||: the first input that counts as true (anything but false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.
 
 ### `not`
 
@@ -186,18 +186,26 @@ The angle from the x axis to the point (x, y), in radians: Math.atan2(y, x).
 ### `power`
 
 ```
-power(a: Number, b: Number) -> out: Number
+power(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-a to the power b, as Math.pow(a, b). Produces nothing where JavaScript gives NaN or Infinity (0 to a negative power, a negative number to a fraction).
+a to the power b, as Math.pow(a, b). Reached with a side missing, null or not a number, or where JavaScript gives NaN or Infinity, it fails ("cannot raise zero to a negative power").
 
 ### `remainder`
 
 ```
-remainder(a: Number, b: Number) -> out: Number
+remainder(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-What is left of a after dividing by b, with a's sign: a % b. Dividing by zero produces nothing.
+What is left of a after dividing by b, with a's sign: a % b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero").
+
+### `negate`
+
+```
+negate(x: Number, trigger: Any) -> out: Number, failed: Record
+```
+
+The number with its sign turned, as JavaScript's -x: -0 for 0. Reached with x missing, null or not a number, it fails ("cannot negate nothing"), where JavaScript would convert.
 
 ### `bitwise`
 
@@ -394,10 +402,10 @@ A list of its inputs, in order. Takes more inputs with +.
 ### `get`
 
 ```
-get(list: List<Any>, index: Number) -> out: Any
+get(list: List<Any>, index: Number, trigger: Any) -> out: Any, failed: Record  {missing: fail}
 ```
 
-The item of a list at index (counting from 0); nothing past its end.
+The item of a list at index (counting from 0); nothing past its end. Its missing setting is "nothing" where the text writes xs?.[i], "fail" where it writes xs[i]; on a missing or null list, "fail" fails ("cannot read an item of nothing") and "nothing" gives nothing.
 
 ### `append`
 
@@ -658,10 +666,10 @@ An empty record, to add fields to with with_field.
 ### `field`
 
 ```
-field(record: Record) -> out: Any  {name: id}
+field(record: Record, trigger: Any) -> out: Any, failed: Record  {name: id, missing: fail}
 ```
 
-One field of a record, by the name set on the node; nothing when the record hasn't it.
+One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is "nothing" where the text writes r?.name, "fail" where it writes r.name; on a missing or null record, "fail" fails ("cannot read \"name\" of nothing") and "nothing" gives nothing.
 
 ### `with_field`
 
@@ -690,10 +698,10 @@ The names of a record's fields, in order.
 ### `lookup`
 
 ```
-lookup(record: Record, key: Text) -> out: Any
+lookup(record: Record, key: Text, trigger: Any) -> out: Any, failed: Record  {missing: fail}
 ```
 
-One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there.
+One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is "nothing" where the text writes r?.[key], "fail" where it writes r[key]; on a missing or null record, "fail" fails ("cannot read a key of nothing") and "nothing" gives nothing.
 
 ### `insert`
 
@@ -1175,6 +1183,22 @@ has_value(value: Any) -> out: Boolean
 
 Whether value arrived: true when it did (false, 0 and NaN too), false when it didn't. How a flow asks whether a step gave anything, as a try, a wait and an after do.
 
+### `drop_null`
+
+```
+drop_null(value: Any) -> out: Any
+```
+
+Passes value on, or nothing when it is null. So a fallback after it fills the gap: how ?? treats a null as missing, as JavaScript does.
+
+### `called_on`
+
+```
+called_on(value: Any, trigger: Any) -> out: Any, failed: Record  {name: method, missing: fail}
+```
+
+Passes value on: what a method is called on, the method's name set on the node. Its missing setting is "nothing" where the text writes x?.m(), "fail" where it writes x.m(); on a missing or null value, "fail" fails ("cannot read \"m\" of nothing"), as JavaScript does, and "nothing" gives nothing.
+
 ### `coalesce`
 
 ```
@@ -1190,6 +1214,14 @@ equals(a: Any, b: Any) -> out: Boolean
 ```
 
 Whether two values are the same.
+
+### `strict_equals`
+
+```
+strict_equals(a: Any, b: Any) -> out: Boolean
+```
+
+Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal. Written a === b with two values (neither a literal), it takes its reach and fails there instead ("cannot compare nothing with nothing").
 
 ### `fail`
 

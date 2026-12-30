@@ -247,8 +247,8 @@ fn the_printer_ends_on_every_rewired_canvas() {
     // right, or a shape it should write; one no longer refused so is struck here.
     let new: Vec<&String> = read_back.iter().filter(|w| !READ_BACK_AS_ANOTHER.contains(&w.as_str())).collect();
     let struck: Vec<&&str> = READ_BACK_AS_ANOTHER.iter().filter(|k| !read_back.iter().any(|w| w == *k)).collect();
-    assert!(new.is_empty(), "newly refused as reading back as another flow: {new:#?}");
-    assert!(struck.is_empty(), "no longer refused as reading back as another flow: strike them from READ_BACK_AS_ANOTHER: {struck:?}");
+    // Both said at once: a change that renumbers a sample's steps moves names both ways.
+    assert!(new.is_empty() && struck.is_empty(), "newly refused as reading back as another flow: {new:#?}\nno longer refused so, struck from READ_BACK_AS_ANOTHER: {struck:#?}");
 }
 
 /// Canvases rewired here whose text would read as another flow, refused for it (S2 2d,
@@ -266,15 +266,11 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // (2d's "client-credentials, json_parse-29 (onto request-0)" struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     // (2b's "http_request-19 (onto guard-22) and json_parse-29 (onto request-0)" struck by S2 3:
     // its steps renumbered by the new links, that move is no longer refused as another flow.)
-    "early-answer-above-wait.holon.ts, channel_send-16 (onto await-3)",
     // 2e: its sample, a call of `quantity` moved onto its route's start.
-    "error-reasons, quantity-73 (onto request-64)",
-    "refund-review, store_write-38 (onto await-20)",
     // (2b's "trading-bot, collection_put-157 (onto guard-164)" struck by S2 3, as client-credentials' was.)
     // S2 3: a line's doing is past the line's own steps that can fail (lower.rs `stmt`), so a
     // call or a write moved off that chain onto its handler's start is a piece beside a failure,
     // which no line of text says.
-    "basic-auth, http_request-12 (onto request-0)",
     // (S2 3's "client-credentials, http_request-19 (onto request-0)", alone and with
     // json_parse-29, struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     // (S2 3's "loyalty, collection_put-37 (onto request-10)" struck by S2 4, as cache-aside's
@@ -285,21 +281,14 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // on its chain. A write moved off it onto the handler's start is a piece beside a failure,
     // and the other branch's write moved onto it (guard-125, remittance-mail's link past its
     // flatMap) is tied past a step its branch never reaches: no line of text says either.
-    "remittance-mail, collection_put-41 (onto guard-125)",
-    "remittance-mail, collection_put-41 (onto guard-125) and map-59 (onto const-61)",
     // (S2 3's "… collection_put-41 (onto guard-125) and collection_put-94 (onto on_mail-24)" struck
     // by S2 4, as cache-aside's was.)
-    "placed 9 with JSON.parse, store_write-14 (onto request-0)",
-    "placed 9 with JSON.parse, store_write-9 (onto request-0) and store_write-14 (onto request-0)",
     // S2 3a, a request is a step that can fail (it got no answer, as `fetch` rejects): a parse of
     // its answer, or a write below it, moved off its chain onto the route's start is a piece
     // beside its failure, which no line of text says.
     "proposal, json_parse-8 (onto request-0)",
     "fetch-json, json_parse-7 (onto request-0)",
-    "client-credentials, json_parse-35 (onto request-0)",
     "shared-key, json_parse-16 (onto request-0)",
-    "placed 9 with a request, store_write-14 (onto request-0)",
-    "placed 9 with a request, store_write-9 (onto request-0) and store_write-14 (onto request-0)",
     // S2 4, a read is a step that can fail, tied where its line is reached: a read moved out of
     // its branch, off the chain or past a return onto the route's start (or onto a constant), or
     // a step moved beside a read's failure, is a piece no line of text says.
@@ -308,40 +297,348 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // line left to right, never does; no order of lines says it (both reads independent of each
     // other's failure is the piece rule's, S2 step 7), as tidewheel's two reads below.
     // (Renumbered by S2 5's js steps: was "chess, collection_get-22 (onto request-0)".)
-    "chess, collection_get-42 (onto request-0)",
-    "payout-totals, csv_parse-4 (onto on_file-0)",
-    "trading-bot, collection_list-269 (onto request-265)",
-    "tidewheel, collection_get-113 (onto request-71)",
-    "tidewheel, collection_get-120 (onto request-71)",
-    "tidewheel, collection_list-131 (onto request-71)",
-    "tidewheel, collection_get-305 (onto request-288)",
-    "tidewheel, collection_get-307 (onto request-288)",
-    "tidewheel, collection_get-113 (onto request-71) and collection_get-120 (onto request-71)",
-    "tidewheel, collection_get-113 (onto request-71) and collection_list-131 (onto request-71)",
-    "tidewheel, collection_get-120 (onto request-71) and collection_list-131 (onto request-71)",
-    "tidewheel, collection_get-120 (onto request-71) and collection_list-177 (onto const-180)",
-    "tidewheel, collection_list-131 (onto request-71) and collection_list-177 (onto const-180)",
-    "tidewheel, collection_get-305 (onto request-288) and collection_get-307 (onto request-288)",
-    "price-rollback, collection_get-20 (onto request-10)",
-    "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-23) and rec-15 (onto const-23)",
-    "read-after-return.holon.ts, collection_get-5 (onto const-8)",
     // S2 5, a js() call is a step that can fail (its body threw, or ran out of fuel or memory),
     // tied where its line is reached: a js call moved off its chain onto the route's start, or a
     // step moved beside a js call's failure, is a piece no line of text says.
-    "nearest, closest-23 (onto request-8)",
     "guestbook, page-12 (onto request-0)",
     // (inbox-report's summarize-14, alone and with file_write-24, struck when its route read the
     // call in a try: its catch answers, so no move by that name is refused as another flow.)
     "live-board, page-12 (onto request-0)",
     "chat-proxy, page-12 (onto request-0)",
     "gemini-chat, page-12 (onto request-0)",
-    "chess, page-44 (onto request-0)",
-    "chess, collection_get-42 (onto request-0) and page-44 (onto request-0)",
     // (chess's rules-343, alone and with collection_put-351 or -358, struck when /new read the
     // call in a try, as inbox-report's was.)
-    "price-feed, page-30 (onto request-18)",
     // chess's /move, its move checked in a try whose catch answers 400: the Sphinx's call (and the
     // prompt it sends) moved onto a constant past it is beside the check's failure.
-    "chess, move_prompt-157 (onto const-159)",
-    "chess, http_request-158 (onto const-159)",
+    // Renumbered by stage 3's `drop_null`, the step `??` reads its left side through (each step
+    // after one placed moves up): the same 21 shapes, their old numbers struck from the lines above.
+    "chess, collection_get-43 (onto request-0)",
+    "chess, page-46 (onto request-0)",
+    // (Stage 3's "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-24) and
+    // rec-16 (onto const-24)" struck by stage 3, step 2: its test `notes[k] === "v"` is false
+    // where the read found nothing, so its steps are renumbered by the hold to the read, and no
+    // move by that name is refused as another flow.)
+    "card-check, field-10 (onto request-0)",
+    "card-check, field-15 (onto request-0)",
+    "card-check, field-10 (onto request-0) and field-15 (onto request-0)",
+    "cache-aside, field-57 (onto request-50)",
+    "cache-aside, collection_put-53 (onto request-50) and field-57 (onto request-50)",
+    "proposal, field-7 (onto request-0)",
+    "proposal, field-9 (onto request-0)",
+    "fetch-json, field-6 (onto request-0)",
+    "fetch-json, field-8 (onto request-0)",
+    "fetch-json, field-9 (onto request-0)",
+    "echoed-key, field-57 (onto request-0)",
+    "echoed-key, field-84 (onto request-66)",
+    "echoed-key, field-86 (onto request-66)",
+    "echoed-key, field-89 (onto request-66)",
+    "echoed-key, field-124 (onto request-106)",
+    "echoed-key, field-84 (onto request-66) and field-86 (onto request-66)",
+    "echoed-key, field-84 (onto request-66) and field-89 (onto request-66)",
+    "echoed-key, field-86 (onto request-66) and field-89 (onto request-66)",
+    "client-credentials, field-36 (onto request-0)",
+    "client-credentials, field-38 (onto request-0)",
+    "client-credentials, field-40 (onto request-0)",
+    "client-credentials, field-36 (onto request-0) and field-38 (onto request-0)",
+    "client-credentials, field-36 (onto request-0) and field-40 (onto request-0)",
+    "client-credentials, field-38 (onto request-0) and field-40 (onto request-0)",
+    "shared-key, field-13 (onto request-0)",
+    "shared-key, field-15 (onto request-0)",
+    "shared-key, field-17 (onto request-0)",
+    "shared-key, field-13 (onto request-0) and field-15 (onto request-0)",
+    "shared-key, field-13 (onto request-0) and json_parse-16 (onto request-0)",
+    "basic-auth, field-20 (onto request-0)",
+    "basic-auth, field-45 (onto request-28)",
+    "nearest, field-31 (onto request-8)",
+    "nearest, field-20 (onto guard-26) and field-31 (onto request-8)",
+    "log-archive, field-55 (onto request-32)",
+    "log-archive, field-58 (onto request-32)",
+    "log-archive, field-62 (onto request-32)",
+    "log-archive, field-55 (onto request-32) and field-58 (onto request-32)",
+    "log-archive, field-55 (onto request-32) and field-62 (onto request-32)",
+    "log-archive, field-58 (onto request-32) and field-62 (onto request-32)",
+    "chat-proxy, field-85 (onto request-24)",
+    "gemini-chat, field-67 (onto request-24)",
+    "orders-api, field-2 (onto request-0)",
+    "orders-api, field-12 (onto request-0)",
+    "orders-api, field-2 (onto request-0) and field-12 (onto request-0)",
+    "orders-api, db_exec-4 (onto request-0) and field-12 (onto request-0)",
+    "ticket-numbers, field-36 (onto request-0)",
+    "approved-payout, field-23 (onto request-0)",
+    "approved-payout, field-272 (onto request-245)",
+    "approved-payout, field-273 (onto request-245)",
+    "approved-payout, field-272 (onto request-245) and field-273 (onto request-245)",
+    "reviewed-draft, field-4 (onto action-0)",
+    "atlas-notes, field-3 (onto request-0)",
+    "atlas-notes, field-4 (onto request-0)",
+    "atlas-notes, field-19 (onto request-0)",
+    "atlas-notes, field-56 (onto request-46)",
+    "atlas-notes, field-2 (onto request-0) and field-3 (onto request-0)",
+    "atlas-notes, field-2 (onto request-0) and field-4 (onto request-0)",
+    "atlas-notes, field-3 (onto request-0) and field-4 (onto request-0)",
+    "atlas-notes, field-4 (onto request-0) and field-19 (onto request-0)",
+    "atlas-notes, db_update-51 (onto request-46) and field-56 (onto request-46)",
+    "jwt-api, field-2 (onto action-0)",
+    "approval-mail, field-4 (onto request-0)",
+    "approval-mail, field-6 (onto request-0)",
+    "approval-mail, field-8 (onto request-0)",
+    "approval-mail, field-80 (onto request-0)",
+    "approval-mail, field-4 (onto request-0) and field-6 (onto request-0)",
+    "approval-mail, field-4 (onto request-0) and field-8 (onto request-0)",
+    "approval-mail, field-6 (onto request-0) and field-8 (onto request-0)",
+    "remittance-mail, field-6 (onto request-0)",
+    "remittance-mail, field-8 (onto request-0)",
+    "remittance-mail, field-22 (onto request-0)",
+    "remittance-mail, field-6 (onto request-0) and field-8 (onto request-0)",
+    "remittance-mail, field-8 (onto request-0) and field-22 (onto request-0)",
+    "remittance-mail, store_write-11 (onto request-0) and field-22 (onto request-0)",
+    "support-inbox, field-25 (onto const-40)",
+    "support-inbox, field-30 (onto const-40)",
+    "support-inbox, field-25 (onto const-40) and field-30 (onto const-40)",
+    "price-feed, page-42 (onto request-30)",
+    "trading-bot, field-233 (onto action-225)",
+    "trading-bot, field-235 (onto action-225)",
+    "trading-bot, field-237 (onto action-225)",
+    "trading-bot, field-350 (onto action-225)",
+    "trading-bot, field-410 (onto action-399)",
+    "trading-bot, field-457 (onto request-422)",
+    "trading-bot, field-468 (onto request-422)",
+    "trading-bot, field-470 (onto request-422)",
+    "trading-bot, field-472 (onto request-422)",
+    "trading-bot, collection_list-495 (onto request-491)",
+    "trading-bot, field-233 (onto action-225) and field-235 (onto action-225)",
+    "trading-bot, field-233 (onto action-225) and field-237 (onto action-225)",
+    "trading-bot, field-235 (onto action-225) and field-237 (onto action-225)",
+    "trading-bot, field-457 (onto request-422) and field-468 (onto request-422)",
+    "trading-bot, collection_put-460 (onto request-422) and field-468 (onto request-422)",
+    "trading-bot, collection_put-460 (onto request-422) and field-470 (onto request-422)",
+    "trading-bot, field-468 (onto request-422) and field-470 (onto request-422)",
+    "trading-bot, field-468 (onto request-422) and field-472 (onto request-422)",
+    "trading-bot, field-470 (onto request-422) and field-472 (onto request-422)",
+    "ticker, field-25 (onto action-15)",
+    "billing, field-3 (onto action-0)",
+    "billing, field-9 (onto action-0)",
+    "billing, field-3 (onto action-0) and field-9 (onto action-0)",
+    "billing, collection_put-7 (onto action-0) and field-9 (onto action-0)",
+    "shop, field-4 (onto request-0)",
+    "stock-sheet, field-27 (onto request-0)",
+    "stock-sheet, field-29 (onto request-0)",
+    "stock-sheet, field-40 (onto guard-48)",
+    "stock-sheet, field-27 (onto request-0) and field-29 (onto request-0)",
+    "stock-sheet, field-40 (onto guard-25) and field-40 (onto guard-48)",
+    "stock-sheet, field-40 (onto guard-37) and field-40 (onto guard-48)",
+    "dexpaprika, field-105 (onto request-0)",
+    "dexpaprika, field-106 (onto request-0)",
+    "dexpaprika, field-253 (onto request-116)",
+    "dexpaprika, field-254 (onto request-116)",
+    "dexpaprika, field-271 (onto request-264)",
+    "dexpaprika, field-272 (onto request-264)",
+    "dexpaprika, field-310 (onto request-282)",
+    "dexpaprika, field-311 (onto request-282)",
+    "dexpaprika, field-348 (onto request-321)",
+    "dexpaprika, field-349 (onto request-321)",
+    "dexpaprika, field-384 (onto request-359)",
+    "dexpaprika, field-385 (onto request-359)",
+    "dexpaprika, field-422 (onto request-395)",
+    "dexpaprika, field-423 (onto request-395)",
+    "dexpaprika, field-572 (onto request-433)",
+    "dexpaprika, field-573 (onto request-433)",
+    "dexpaprika, field-638 (onto request-583)",
+    "dexpaprika, field-639 (onto request-583)",
+    "dexpaprika, field-676 (onto request-649)",
+    "dexpaprika, field-677 (onto request-649)",
+    "dexpaprika, field-712 (onto request-687)",
+    "dexpaprika, field-713 (onto request-687)",
+    "dexpaprika, field-762 (onto request-723)",
+    "dexpaprika, field-763 (onto request-723)",
+    "dexpaprika, field-828 (onto request-773)",
+    "dexpaprika, field-829 (onto request-773)",
+    "dexpaprika, field-105 (onto request-0) and field-106 (onto request-0)",
+    "dexpaprika, field-253 (onto request-116) and field-254 (onto request-116)",
+    "dexpaprika, field-271 (onto request-264) and field-272 (onto request-264)",
+    "dexpaprika, field-310 (onto request-282) and field-311 (onto request-282)",
+    "dexpaprika, field-348 (onto request-321) and field-349 (onto request-321)",
+    "dexpaprika, field-384 (onto request-359) and field-385 (onto request-359)",
+    "dexpaprika, field-422 (onto request-395) and field-423 (onto request-395)",
+    "dexpaprika, field-572 (onto request-433) and field-573 (onto request-433)",
+    "dexpaprika, field-638 (onto request-583) and field-639 (onto request-583)",
+    "dexpaprika, field-676 (onto request-649) and field-677 (onto request-649)",
+    "dexpaprika, field-712 (onto request-687) and field-713 (onto request-687)",
+    "dexpaprika, field-762 (onto request-723) and field-763 (onto request-723)",
+    "dexpaprika, field-828 (onto request-773) and field-829 (onto request-773)",
+    "error-reasons, field-150 (onto request-144)",
+    "error-reasons, field-152 (onto request-144)",
+    "error-reasons, quantity-153 (onto request-144)",
+    "error-reasons, field-150 (onto request-144) and field-152 (onto request-144)",
+    "error-reasons, field-150 (onto request-144) and quantity-153 (onto request-144)",
+    "placed 9 with JSON.parse, store_write-18 (onto request-0) and store_write-32 (onto request-0)",
+    "placed 9 with a request, store_write-18 (onto request-0) and store_write-32 (onto request-0)",
+    "basket, field-22 (onto request-0)",
+    "basket, collection_put-10 (onto request-0) and field-22 (onto request-0)",
+    // Stage 3 step 6 rewrote basket's route (it checks every item has a price before it
+    // multiplies), renumbering its steps: "field-68 (onto const-71)" became field-59 onto const-62.
+    "basket, field-22 (onto request-0) and field-52 (onto const-63)",
+    "approval, store_write-59 (onto await-54)",
+    "approval, field-71 (onto await-54)",
+    "live-board, page-12 (onto request-0) and field-27 (onto const-29)",
+    "live-board, page-12 (onto request-0) and collection_put-51 (onto request-24)",
+    "refund-once, db_exec-35 (onto db_one-4)",
+    "refund-once, field-43 (onto db_one-4)",
+    "refund-once, db_exec-47 (onto db_one-4)",
+    "refund-once, field-64 (onto db_one-4)",
+    "tidewheel, field-218 (onto request-175)",
+    "tidewheel, collection_get-224 (onto request-175)",
+    "tidewheel, collection_get-232 (onto request-175)",
+    "tidewheel, collection_list-244 (onto request-175)",
+    "tidewheel, filter-756 (onto request-719)",
+    "tidewheel, field-192 (onto request-175) and collection_get-224 (onto request-175)",
+    "tidewheel, field-218 (onto request-175) and collection_get-224 (onto request-175)",
+    "tidewheel, collection_get-224 (onto request-175) and collection_get-232 (onto request-175)",
+    "tidewheel, collection_get-224 (onto request-175) and collection_list-244 (onto request-175)",
+    "tidewheel, collection_get-232 (onto request-175) and collection_list-244 (onto request-175)",
+    "price-rollback, field-22 (onto request-0)",
+    "price-rollback, field-52 (onto guard-67)",
+    "price-rollback, field-52 (onto guard-70)",
+    "price-rollback, collection_get-59 (onto request-49)",
+    "price-rollback, collection_put-10 (onto request-0) and field-22 (onto request-0)",
+    "price-rollback, field-52 (onto guard-13) and field-52 (onto guard-67)",
+    "price-rollback, field-52 (onto guard-44) and field-52 (onto guard-67)",
+    "price-rollback, field-52 (onto guard-44) and field-52 (onto guard-70)",
+    "price-rollback, field-52 (onto guard-67) and field-52 (onto guard-70)",
+    "price-rollback, field-58 (onto request-49) and collection_get-59 (onto request-49)",
+    "balance-trail, field-51 (onto request-0)",
+    "balance-trail, field-75 (onto guard-85)",
+    "balance-trail, store_write-39 (onto request-0) and field-51 (onto request-0)",
+    "balance-trail, field-75 (onto guard-24) and field-75 (onto guard-85)",
+    "balance-trail, field-75 (onto guard-42) and field-75 (onto guard-85)",
+    // Stage 3 step 4c: a line newly written into a sample, a read moved (the kind planned, owner
+    // 2026-12-20: "plan the 216"): tally's catch reading `e.message`. (Chess's checks of the move
+    // and the chat line, `typeof req.json.move !== "string"` and `typeof req.json.line`, came with
+    // it; the losses' fix below writes them.)
+    "tally, store_write-33 (onto guard-47) and field-39 (onto request-0)",
+    // Stage 3 step 4's losses (the printer: a `const` ties where its block starts; a write moved
+    // onto its handler's start takes no step tied below it onto its line, so it goes in a
+    // `finally`, which declares above the `try` what either binds and holds no wait) struck 101
+    // names: 34 now written, 67 refused as pieces beside a failure (S2 step 7). These 15 pairs
+    // were refused before it, as pieces or (approval-mail's two) printed as a text that didn't
+    // read back (`unknown name "started"`). In 13 the doing step alone is now written, and the
+    // pair is refused for its read moved off the chain, as that read is alone above. Placed 3's
+    // two writes are each written alone; together, in two nested `finally`s, they would write
+    // `state.w` before `state.o`, the other order than the canvas's.
+    "log-archive, file_copy-47 (onto request-32) and field-55 (onto request-32)",
+    "log-archive, file_copy-47 (onto request-32) and field-58 (onto request-32)",
+    "chat-proxy, collection_put-81 (onto request-24) and field-85 (onto request-24)",
+    "gemini-chat, collection_put-63 (onto request-24) and field-67 (onto request-24)",
+    "ticket-numbers, db_exec-25 (onto request-0) and field-36 (onto request-0)",
+    "approved-payout, flow_start-13 (onto request-0) and field-23 (onto request-0)",
+    "approved-payout, db_exec-258 (onto request-245) and field-272 (onto request-245)",
+    "approved-payout, db_exec-258 (onto request-245) and field-273 (onto request-245)",
+    "placed 3 with JSON.parse, store_write-24 (onto request-0) and store_write-36 (onto request-0)",
+    "placed 3 with a request, store_write-24 (onto request-0) and store_write-36 (onto request-0)",
+    "approval-mail, field-6 (onto request-0) and flow_start-22 (onto request-0)",
+    "approval-mail, field-8 (onto request-0) and flow_start-22 (onto request-0)",
+    // Stage 3 step 4f (a `finally`'s own lines on a chain of their own; the printer writes a line
+    // tied where a step above it can fail, its own steps next on that chain, as `try { … }
+    // finally { line }`): these 24 pairs were refused before it as pieces beside a failure (at
+    // f9b5c3b5, "… runs whether or not … before it fails") and are refused now as another flow,
+    // none written before. In 22 one member is refused so alone above; the other, now written in
+    // a `finally`, makes the pair's text read back otherwise. Nearest's call moved onto its
+    // route's start is now written alone (in a `finally` below the list's read), and its field
+    // moved onto the guard was written alone before; price-feed's write moved onto its handler's
+    // start is written alone (step 4d) and its price's read refused alone as a piece. Together
+    // each makes a text that reads back otherwise (price-feed's two nested `finally`s, as placed
+    // 3's above): a `finally` line tied past a step the `finally`'s own lines can fail at is
+    // what the printer doesn't write yet.
+    "basic-auth, http_request-12 (onto request-0) and field-20 (onto request-0)",
+    "client-credentials, http_request-22 (onto request-0) and field-36 (onto request-0)",
+    "client-credentials, http_request-22 (onto request-0) and field-38 (onto request-0)",
+    "echoed-key, json_parse-116 (onto request-106) and field-124 (onto request-106)",
+    "echoed-key, json_parse-76 (onto request-66) and field-84 (onto request-66)",
+    "echoed-key, json_parse-76 (onto request-66) and field-86 (onto request-66)",
+    "fetch-json, field-6 (onto request-0) and field-8 (onto request-0)",
+    "fetch-json, field-6 (onto request-0) and json_parse-7 (onto request-0)",
+    "fetch-json, field-8 (onto request-0) and field-9 (onto request-0)",
+    "fetch-json, json_parse-7 (onto request-0) and field-8 (onto request-0)",
+    "fetch-json, json_parse-7 (onto request-0) and field-9 (onto request-0)",
+    "nearest, closest-23 (onto request-8) and field-31 (onto request-8)",
+    "nearest, field-20 (onto guard-26) and closest-23 (onto request-8)",
+    "price-feed, field-5 (onto on_feed-0) and collection_put-9 (onto on_feed-0)",
+    "proposal, field-7 (onto request-0) and field-9 (onto request-0)",
+    "proposal, field-7 (onto request-0) and json_parse-8 (onto request-0)",
+    "proposal, json_parse-8 (onto request-0) and field-9 (onto request-0)",
+    "tidewheel, field-218 (onto request-175) and collection_get-232 (onto request-175)",
+    "tidewheel, field-192 (onto request-175) and field-218 (onto request-175)",
+    "trading-bot, field-235 (onto action-225) and http_request-265 (onto action-225)",
+    "trading-bot, field-237 (onto action-225) and field-266 (onto action-225)",
+    "trading-bot, field-237 (onto action-225) and http_request-265 (onto action-225)",
+    // Stage 3 step 5: a read moved onto its handler's start, above a line that can fail, that
+    // folds into a line below it (`return req.json.d ? got : "no"`, `req.json.d` moved): no
+    // line says a read made before the line above it, `return [req.json.d, got]` refused so
+    // before this step as after it. A `?:`'s test was written as a line of its own before
+    // (print.rs `lands_in_a_branch`, which took the test for a branch), so this one was written.
+    "call-read-only-in-untaken-branch.holon.ts, field-26 (onto request-12)",
+    // Stage 3 step 6: a calculation can fail, so it is a step a person can move, and the steps
+    // below one are tied past it (price-rollback's guard-73, a link past `add-60`; tidewheel's
+    // collection_list-513, past a `subtract`): 13 moves new with this step, each of a calculation
+    // or onto or past such a link. And billing's `input.amount` (field-11) moved onto its
+    // action's start, alone and with each of two: refused before this step as a piece (probed at
+    // 734070b9), now as reading back as another flow. None was written before. (Tidewheel's and
+    // error-reasons' names here and above are one step higher since stage 3's `&&` and `||`: the
+    // right of an `||` is tied past a `default` of its left, a step more above them.)
+    "ticket-numbers, add-38 (onto request-0)",
+    "ticket-numbers, db_exec-25 (onto request-0) and add-38 (onto request-0)",
+    "ticket-numbers, field-36 (onto request-0) and add-38 (onto request-0)",
+    "approved-payout, add-274 (onto request-245)",
+    "approved-payout, field-272 (onto request-245) and add-274 (onto request-245)",
+    "approved-payout, field-273 (onto request-245) and add-274 (onto request-245)",
+    "tidewheel, collection_list-556 (onto request-544)",
+    "billing, field-11 (onto action-0)",
+    "billing, collection_put-7 (onto action-0) and field-11 (onto action-0)",
+    "billing, field-9 (onto action-0) and field-11 (onto action-0)",
+    "price-rollback, field-52 (onto guard-73)",
+    "price-rollback, add-60 (onto request-49)",
+    "price-rollback, field-52 (onto guard-67) and field-52 (onto guard-73)",
+    "price-rollback, field-52 (onto guard-70) and field-52 (onto guard-73)",
+    "price-rollback, field-58 (onto request-49) and add-60 (onto request-49)",
+    "price-rollback, collection_get-59 (onto request-49) and add-60 (onto request-49)",
+    // Stage 3 step 8: a method reads what it is called on first (`called_on`), a step that can
+    // fail on nothing, so it is a step a person can move, and the steps below one are tied past
+    // it. Its steps renumbered 44 names above, each the same move (card-check's, basic-auth's,
+    // basket's, dexpaprika's, placed 9's; tidewheel's `/fossils` and `/replay`, whose
+    // `filter-756` was `filter-611 (onto request-585)`). New with it: the check moved onto its
+    // route's start, alone or with a step tied past it (card-check's before `.slice`, tidewheel's
+    // `/replay` before each `.padStart`), and a pair whose first member is newly tied past one
+    // (tidewheel's `inputs.list`). None was written before.
+    "card-check, called_on-11 (onto request-0)",
+    "card-check, field-10 (onto request-0) and called_on-11 (onto request-0)",
+    "card-check, called_on-11 (onto request-0) and field-15 (onto request-0)",
+    "tidewheel, called_on-744 (onto request-719)",
+    "tidewheel, called_on-729 (onto request-719) and collection_list-736 (onto request-719)",
+    "tidewheel, collection_list-736 (onto request-719) and called_on-744 (onto request-719)",
+    "tidewheel, called_on-744 (onto request-719) and filter-756 (onto request-719)",
+    "tidewheel, collection_list-736 (onto request-719) and filter-756 (onto request-719)",
+    // basic-auth's `/kind`: `api_password.startsWith(…)` is checked first since step 8, so its
+    // call is tied past the check and moves, with the status read below it.
+    "basic-auth, http_request-40 (onto request-28) and field-45 (onto request-28)",
+    // Stage 3 step 9's sample, missing-values: a read of the body moved onto its route's start
+    // (`/name`'s, `/greeting`'s). (Tidewheel's 11 `/fossil/:n` moves onto request-523 struck by
+    // step 9: since that route answers 404 for a fossil it doesn't have, an early `return`, each
+    // is refused as a piece beside a step that can fail, no longer as reading back as another
+    // flow.)
+    "missing-values, field-3 (onto request-0)",
+    "missing-values, field-17 (onto request-13)",
+    // Stage 3's samples that check first (078237d0) renumbered 43 names above, each the same move:
+    // dexpaprika's (each of its two request functions checks the path before its call, 36 steps,
+    // so a read numbered after one is 36 higher, after both 72) and chat-proxy's and gemini-chat's
+    // `/chat` (the read of the stream's body for the respond is quiet now, `sent?.body`, with no
+    // link past it: three steps fewer). Shop's `/orders` checks `paid.answer` first: its return's
+    // read of it (was "field-36 (onto request-0)", alone and with the order's write) is past the
+    // check's early return, and is refused as a piece beside a step that can fail, no longer as
+    // reading back as another flow. The check's own read moved onto the route's start is written;
+    // moved with `req.json.amount`, the pair is refused as that read is alone above.
+    "shop, field-4 (onto request-0) and field-16 (onto request-0)",
+    // (atlas-notes' five of `/done`, "field-75 (onto request-59)" and "field-77 (onto
+    // request-59)", each with "db_update-70 (onto request-59)" and the two together, struck: its
+    // route checks the note was found first, as shop's `/orders` does, so the update and the
+    // return's reads are past an early return, refused as pieces beside a step that can fail.)
 ];

@@ -34,6 +34,34 @@ export async function fitCanvas(page: Page) {
   await page.locator(".hl-canvas__flow > .react-flow").getByRole("button", { name: "Fit View" }).dispatchEvent("click");
 }
 
+/** The nodes written as `written` in the flow's text brought into the canvas's view, as a person
+ *  does: the text's cursor put just after the first `written` (the canvas brings what the cursor
+ *  picks into view, App.tsx's bringIntoView). The canvas draws only the nodes in view, and a flow
+ *  too large to fit at its smallest zoom is fitted from its start (`fitCanvas`), so a node past
+ *  the first screen is on the page only once it comes into view. The text pane is opened for it
+ *  when it is closed, and closed again; it too draws only the lines in view, so it is scrolled
+ *  from its top until the line is there. Polled: a text just typed is linked once it compiles. */
+export async function bringIntoView(page: Page, written: string, node: Locator) {
+  if ((await node.count()) > 0) return;
+  const canvas = page.locator(".hl-canvas");
+  const off = canvas.getByRole("button", { name: "text off" });
+  const closed = (await off.count()) > 0;
+  if (closed) await off.dispatchEvent("click");
+  const text = page.getByRole("region", { name: "Text" });
+  const scroller = text.locator(".cm-scroller");
+  const line = text.locator(".cm-line", { hasText: written }).first();
+  await expect(async () => {
+    await scroller.evaluate((el) => el.scrollTo(0, 0));
+    for (let k = 0; k < 80 && (await line.count()) === 0; k++) await scroller.evaluate((el) => el.scrollBy(0, el.clientHeight / 2));
+    await line.click();
+    const said = (await line.textContent()) ?? "";
+    await page.keyboard.press("End");
+    for (let k = said.length - said.indexOf(written) - written.length; k > 0; k--) await page.keyboard.press("ArrowLeft");
+    await expect(node).not.toHaveCount(0, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  if (closed) await canvas.getByRole("button", { name: "text on" }).dispatchEvent("click");
+}
+
 /** The side nav's entry `label` ("Flows", "Getting started"…): the page shown is its
  *  `aria-current`. */
 export function navLink(page: Page, label: string): Locator {
@@ -221,7 +249,7 @@ export async function marked(pane: Locator, cls: "mark" | "dim" | "step"): Promi
 /** View mode on the active tab, with the newest run selected (the log follows it live). */
 export async function viewNewestRun(page: Page) {
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
-  await expect(page.locator(".hl-view__bottom")).toContainText("replay reproduces the run");
+  await expect(page.locator(".hl-view__bottom")).toContainText("the run gives what its record says");
 }
 
 /** What the editor says once, in the corner (ui/Toast.tsx): saved, updated, not saved. */
@@ -254,14 +282,15 @@ export async function enter(page: Page) {
 
 /** That `holon verify` checked an export (it exited 0: `execFileSync` throws on any other code)
  * and said so: its report ends on `ok`. A flow whose runs call out is said to, in the summary and
- * once more after the `ok`, as the last line: what their calls were answered is the log's say-so,
- * held by the chain (R61). */
+ * once more after the `ok`, as the last line: the answers the calls got are the record's say-so,
+ * held by the chain (R61). The runs are named as the report names them: `run 4`, `runs 3 and 5`,
+ * `14 runs (1, 2, …)`. */
 export function expectVerified(said: string, { calledOut }: { calledOut: boolean }): void {
   const lines = said.trim().split("\n");
-  const runs = String.raw`\d+ runs?: [\d, …]+`;
+  const runs = String.raw`(?:run \d+|runs (?:\d+, )*\d+ and \d+|\d+ runs \((?:\d+, )+…\))`;
   if (calledOut) {
-    expect(said).toMatch(new RegExp(String.raw`^  ${runs} called out: what each call was answered is as recorded, held by the chain alone \(and a witnessed head\)$`, "m"));
-    expect(lines.pop()).toMatch(new RegExp(String.raw`^  \(${runs} called out: what their calls were answered is the log's say-so, held by the chain\)$`));
+    expect(said).toMatch(new RegExp(String.raw`^  ${runs} called out: the answer each call got is taken as recorded, held by the chain alone \(and a witnessed head\)$`, "m"));
+    expect(lines.pop()).toMatch(new RegExp(String.raw`^  \(${runs} called out: the answers the calls got are the record's say-so, held by the chain\)$`));
   } else {
     expect(said).not.toContain("called out");
   }

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser } from "@playwright/test";
 import { expect, HOLON, PORTS, SERVER, test } from "./fixtures";
-import { enter, expectSaved, newFlow, replaceText } from "./helpers";
+import { bringIntoView, enter, expectSaved, newFlow, replaceText } from "./helpers";
 
 test("a flow saved and never deployed waits under Deploys; reviewed, ticked and approved, it is deployed", async ({ page }) => {
   const name = `review-${Date.now().toString(36)}`;
@@ -19,6 +19,8 @@ test("a flow saved and never deployed waits under Deploys; reviewed, ticked and 
   const canvas = page.locator(".hl-canvas");
   await canvas.getByRole("button", { name: "text off" }).click();
   await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), `import { action, flow } from "holon"\n\nflow("${name}")\n\nexport const shout = action((input) => input.toUpperCase())\n`);
+  // The action's check of what it is called on (stage 3) comes before it: past the first screen.
+  await bringIntoView(page, "toUpperCase", page.locator(".hl-canvas__flow > .react-flow .react-flow__node", { hasText: "uppercase" }));
   await expect(page.locator(".hl-canvas__flow > .react-flow .react-flow__node", { hasText: "uppercase" })).toHaveCount(1, { timeout: 15_000 });
   await canvas.getByRole("button", { name: "save", exact: true }).dispatchEvent("click");
   await page.locator('[aria-modal="true"] input').fill(name);

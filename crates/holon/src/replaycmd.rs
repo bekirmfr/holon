@@ -120,7 +120,7 @@ fn count(r: &Value, k: &str) -> u64 {
 pub(crate) fn lines(slug: &str, r: &Value) -> Vec<String> {
     let (replayed, not_reached) = (count(r, "replayed"), count(r, "not_reached"));
     if replayed + not_reached == 0 {
-        return vec![format!("\"{slug}\" has no runs yet to replay this version on.")];
+        return vec![format!("\"{slug}\" has no runs yet to replay the new version on.")];
     }
     let mut summary = if replayed > 0 { vec![format!("{replayed} replayed"), format!("{} same", count(r, "same"))] } else { Vec::new() };
     match count(r, "differ") {
@@ -137,7 +137,7 @@ pub(crate) fn lines(slug: &str, r: &Value) -> Vec<String> {
     }
     let asked = replayed + not_reached;
     let mut out = vec![format!(
-        "This version replayed on \"{slug}\"'s last {}, offline (nothing sent or written): {}",
+        "The new version, replayed on \"{slug}\"'s last {}, offline (nothing sent or written): {}",
         if asked == 1 { "run".to_string() } else { format!("{asked} runs") },
         summary.join(" · ")
     )];

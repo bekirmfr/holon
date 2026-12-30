@@ -62,6 +62,7 @@ route.get("/", () =>
 
 // Stores the ticket under a new key and tells every open board about it.
 route.post("/tickets", (req) => {
+  if (req.json === undefined) return status(400)
   const title = req.json.title
   tickets[`${now}-${slice(sha256(as_text(random)), 0, 6)}`] = { title, at: now }
   updates.send({ title, at: now })

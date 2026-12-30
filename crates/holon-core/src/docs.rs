@@ -13,13 +13,13 @@ pub fn describe(name: &str) -> Option<&'static str> {
     Some(match name {
         // ── language core ──
         "const" => "A fixed value set on the node: a number, true or false, text, or JSON. The type picks which.",
-        "add" => "Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + \"a\" is \"3a\"). Takes more inputs with +.",
-        "multiply" => "Multiplies its numbers. Takes more inputs with +.",
-        "subtract" => "Subtracts b from a: a − b.",
-        "divide" => "Divides a by b: a ÷ b. Dividing by zero produces nothing.",
-        "compare" => "Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false.",
-        "and" => "True when every input is true. Read in order, as JavaScript's && is: the first false decides, and the inputs after it aren't run. Takes more inputs with +.",
-        "or" => "True when any input is true. Read in order, as JavaScript's || is: the first true decides, and the inputs after it aren't run. Takes more inputs with +.",
+        "add" => "Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + \"a\" is \"3a\"). Takes more inputs with +. Reached with a side missing or null, or one it can't add (a list, a boolean beside numbers), it fails (\"cannot add a number and nothing\"), as it does past the largest number.",
+        "multiply" => "Multiplies its numbers. Takes more inputs with +. Reached with a side missing, null or not a number, it fails (\"cannot multiply a number and a text\"), where JavaScript would convert.",
+        "subtract" => "Subtracts b from a: a − b. Reached with a side missing, null or not a number, it fails (\"cannot subtract nothing from a number\").",
+        "divide" => "Divides a by b: a ÷ b. Reached with a side missing, null or not a number, or b zero, it fails (\"cannot divide a number by zero\"), where JavaScript gives Infinity.",
+        "compare" => "Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false. Reached with a side missing or null, or two values of other kinds (a text and a number), it fails (\"cannot compare a text with a number\"), where JavaScript would convert.",
+        "and" => "JavaScript's &&: the first input that counts as false (false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.",
+        "or" => "JavaScript's ||: the first input that counts as true (anything but false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.",
         "not" => "The opposite of a true or false.",
         "select" => "Passes on if_true when cond is true, if_false when it's false.",
         "cons" => "A list with item put first, before the items of list.",
@@ -35,8 +35,9 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "min" => "The smallest of its numbers (-0 under 0). Takes more inputs with +.",
         "aggregate" => "One number from a list of numbers, chosen by fn: its max, its min, hypot (the square root of the sum of the squares) or sum_precise (the exact sum, rounded once). The max or min of an empty list produces nothing.",
         "atan2" => "The angle from the x axis to the point (x, y), in radians: Math.atan2(y, x).",
-        "power" => "a to the power b, as Math.pow(a, b). Produces nothing where JavaScript gives NaN or Infinity (0 to a negative power, a negative number to a fraction).",
-        "remainder" => "What is left of a after dividing by b, with a's sign: a % b. Dividing by zero produces nothing.",
+        "power" => "a to the power b, as Math.pow(a, b). Reached with a side missing, null or not a number, or where JavaScript gives NaN or Infinity, it fails (\"cannot raise zero to a negative power\").",
+        "remainder" => "What is left of a after dividing by b, with a's sign: a % b. Reached with a side missing, null or not a number, or b zero, it fails (\"cannot divide a number by zero\").",
+        "negate" => "The number with its sign turned, as JavaScript's -x: -0 for 0. Reached with x missing, null or not a number, it fails (\"cannot negate nothing\"), where JavaScript would convert.",
         "bitwise" => "A 32-bit integer operation on two numbers, chosen by op: and, or, xor, shl, shr, ushr (JavaScript's &, |, ^, <<, >>, >>>) or imul (Math.imul).",
         "number_test" => "Whether a value is a finite number, an integer, a safe integer or NaN, chosen by test. With coerce \"none\" only a number can pass (Number.isFinite); with \"number\" the value is read as a number first (isFinite, isNaN).",
         "to_number" => "A value read as a number, by grammar: number (Number(x)), float (parseFloat) or int (parseInt, in radix when it is wired). Produces nothing when it doesn't read as a finite number.",
@@ -65,7 +66,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
 
         // ── lists ──
         "list" => "A list of its inputs, in order. Takes more inputs with +.",
-        "get" => "The item of a list at index (counting from 0); nothing past its end.",
+        "get" => "The item of a list at index (counting from 0); nothing past its end. Its missing setting is \"nothing\" where the text writes xs?.[i], \"fail\" where it writes xs[i]; on a missing or null list, \"fail\" fails (\"cannot read an item of nothing\") and \"nothing\" gives nothing.",
         "append" => "A list with item added at the end.",
         "extend" => "A list with every item of items added at the end.",
         "length" => "How many items a list has.",
@@ -100,11 +101,11 @@ pub fn describe(name: &str) -> Option<&'static str> {
 
         // ── records ──
         "record" => "An empty record, to add fields to with with_field.",
-        "field" => "One field of a record, by the name set on the node; nothing when the record hasn't it.",
+        "field" => "One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is \"nothing\" where the text writes r?.name, \"fail\" where it writes r.name; on a missing or null record, \"fail\" fails (\"cannot read \\\"name\\\" of nothing\") and \"nothing\" gives nothing.",
         "with_field" => "The record with a field set to value, by the name set on the node (added, or replaced).",
         "without_field" => "The record without the named field.",
         "keys" => "The names of a record's fields, in order.",
-        "lookup" => "One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there.",
+        "lookup" => "One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is \"nothing\" where the text writes r?.[key], \"fail\" where it writes r[key]; on a missing or null record, \"fail\" fails (\"cannot read a key of nothing\") and \"nothing\" gives nothing.",
         "insert" => "The record with key set to value, the key arriving on a wire.",
         "remove" => "The record without key, the key arriving on a wire.",
         "values" => "A record's values, in key order: Object.values(r).",
@@ -181,9 +182,12 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "guard" => "Passes value on only when cond is true; otherwise nothing, so what follows doesn't run.",
         "default" => "Passes its input on, or the value set on the node when the input didn't arrive: how a flow fills a gap.",
         "has_value" => "Whether value arrived: true when it did (false, 0 and NaN too), false when it didn't. How a flow asks whether a step gave anything, as a try, a wait and an after do.",
+        "drop_null" => "Passes value on, or nothing when it is null. So a fallback after it fills the gap: how ?? treats a null as missing, as JavaScript does.",
+        "called_on" => "Passes value on: what a method is called on, the method's name set on the node. Its missing setting is \"nothing\" where the text writes x?.m(), \"fail\" where it writes x.m(); on a missing or null value, \"fail\" fails (\"cannot read \\\"m\\\" of nothing\"), as JavaScript does, and \"nothing\" gives nothing.",
         "coalesce" => "Passes a on, or b when a didn't arrive: a fallback that is itself computed, where default's is a fixed value.",
         "fail" => "JavaScript's throw new Error(message): where it is reached, no value, and its failure {name: \"Error\", message}, the message also in the run's log. A catch (e) reads the failure; caught by nothing, it ends the handler, and a route answers 500 with the message.",
         "equals" => "Whether two values are the same.",
+        "strict_equals" => "Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal. Written a === b with two values (neither a literal), it takes its reach and fails there instead (\"cannot compare nothing with nothing\").",
 
         // ── outside the run ──
         "http_request" => "Calls the host set on the node (HTTPS, or plain HTTP with scheme set to http, which the deployment then needs granted) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.",

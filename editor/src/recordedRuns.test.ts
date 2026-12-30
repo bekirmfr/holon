@@ -4,10 +4,11 @@
 // deploys (every one that needs nothing but the server, the hosts it calls and folders; its
 // routes, actions, a file dropped for each file handler and a tick of each clock), the editor's
 // replay over the sample as the editor builds it runs the nodes the run's timeline ran, and view
-// mode's verdict is not "replay differs from the run". And every step core held back (core's
-// `held`: its tie didn't arrive, or a wired input it needs didn't) is shown not run, never as run,
-// and no step shown not run made a call the record holds. The runs are the server's own, written to
-// `recorded.fixture.json` by that test (`HOLON_BLESS=1` writes it again).
+// mode's verdict is not "replayed, the run gives something other than its record says". And every
+// step core held back (core's `held`: its tie didn't arrive, or a wired input it needs didn't) is
+// shown not run, never as run, and no step shown not run made a call the record holds. The runs are
+// the server's own, written to `recorded.fixture.json` by that test (`HOLON_BLESS=1` writes it
+// again).
 //
 // **Why:** the replay is the editor's own walk of the canvas, beside core's. When core began to
 // make a call tied to a branch's trigger even where the branch's answer goes unread (S1's C4), the

@@ -248,14 +248,14 @@ describe("Replay the draft", () => {
     not_reached: 0,
     runs: [
       { seq: 7, at_ms: 0, kind: "request", route: "GET /hello/:name", outcome: "same", status: 200, now_status: 200 },
-      { seq: 8, at_ms: 0, kind: "request", route: "POST /orders", outcome: "differs", why: ["it answers 500, not 201"], status: 201, now_status: 500 },
+      { seq: 8, at_ms: 0, kind: "request", route: "POST /orders", outcome: "differs", why: ["the new version answers with status code 500, where the run answered with 201"], status: 201, now_status: 500 },
       {
         seq: 9,
         at_ms: 0,
         kind: "request",
         route: "GET /quote",
         outcome: "cant_tell",
-        why: ["it sends GET https://api.example.com/rates, which the run didn't: what it would be answered can't be told offline"],
+        why: ["the new version sends GET https://api.example.com/rates, which the run did not, so what it would be answered cannot be told offline"],
         status: 200,
       },
     ],
@@ -264,7 +264,7 @@ describe("Replay the draft", () => {
   it("never deployed, says so, and replays nothing", () => {
     const replay = vi.fn(async () => replayed);
     const c = mount(<ReplayDraft slug="hello-api" deployed={false} unit="ab" shown replay={replay} />);
-    expect(c.textContent).toBe("No runs to replay yet: deploy it first, or try a request.");
+    expect(c.textContent).toBe("No runs yet to replay the new version on: deploy it first, or try a request.");
     expect(replay).not.toHaveBeenCalled();
   });
 
@@ -280,13 +280,13 @@ describe("Replay the draft", () => {
     expect(c.querySelector('[aria-label="replay summary"]')!.textContent).toBe("3 replayed · 1 same · 1 differs · 1 can't tell");
     const rows = [...c.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
     expect(rows[0]).toEqual(["#9", "GET /quote", "200", "?", expect.stringContaining("no recorded answer")]);
-    expect(rows[1]).toEqual(["#8", "POST /orders", "201", "500", "differsit answers 500, not 201"]);
+    expect(rows[1]).toEqual(["#8", "POST /orders", "201", "500", "differsthe new version answers with status code 500, where the run answered with 201"]);
     expect(rows[2]).toEqual(["#7", "GET /hello/:name", "200", "200", "same"]);
   });
 
   it("a call the deployed version never made has no recorded answer, and the row says so", () => {
     expect(outcomeSaid(replayed.runs[2])).toBe("no recorded answer");
-    expect(outcomeSaid({ ...replayed.runs[2], why: ["it computes with a secret, a token or a tainted value, which the log never holds"] })).toBe("can't tell");
+    expect(outcomeSaid({ ...replayed.runs[2], why: ["the new version uses a secret, a token or a caller's value the server never keeps (like an API key in a header), which the run's record never holds"] })).toBe("can't tell");
     expect(outcomeSaid(replayed.runs[0])).toBe("same");
   });
 

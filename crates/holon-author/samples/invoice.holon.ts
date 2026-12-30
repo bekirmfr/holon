@@ -20,6 +20,7 @@ flow("invoice", { deployment: { port: 8175 } })
 // The invoice: defaults under the order, lines grouped by category, the dates it is issued and due.
 route.post("/invoice", (req) => {
   const order = { currency: "EUR", terms_days: 30, ...req.json }
+  if (order.lines === undefined) return status(400)
   const lines = order.lines.map((l) => ({ ...l, total: l.price * l.qty }))
   const groups = Object.groupBy(lines, (l) => l.category)
   const issued = new Date(order.date)

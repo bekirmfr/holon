@@ -822,19 +822,31 @@ pub(crate) fn of(performed: &[(Capability, Value)]) -> Vec<(String, Value)> {
 /// Messages a run's queues won't take: past what one run may send, one JSON can't write, an
 /// empty one, or one past its queue's largest (`largest`: the queue's, as its binding says): why,
 /// if so.
-pub(crate) fn past_limit(performed: &[(Capability, Value)], largest: impl Fn(&str) -> Option<u64>) -> Option<String> {
+pub(crate) fn past_limit(performed: &[(Capability, Value)], largest: impl Fn(&str) -> Option<u64>) -> Option<firing::Past> {
     let sends: Vec<(&String, &Value)> = performed.iter().filter_map(|(c, p)| if let Capability::QueueSend(q) = c { Some((q, p)) } else { None }).collect();
+    let past = |limit: &'static str, max: Option<u64>, queue: Option<&String>, after: usize, why: String| firing::Past {
+        limit,
+        max,
+        queue: queue.cloned(),
+        why,
+        own: limit != "queue_largest",
+        after,
+        said: SEND_FAILED,
+        older: None,
+    };
     if sends.len() > MAX_SENDS {
-        return Some(format!("a run sends {MAX_SENDS} messages at most, and this one sent {}", sends.len()));
+        return Some(past("max_queue_sends", Some(MAX_SENDS as u64), None, 0, format!("a run sends {MAX_SENDS} messages at most, and this one sent {}", sends.len())));
     }
-    for (queue, message) in sends {
-        let Some(body) = body_of(message) else { return Some(format!("a message to {queue} is JSON or text, and this one's data holds bytes")) };
+    for (after, (queue, message)) in sends.into_iter().enumerate() {
+        let Some(body) = body_of(message) else {
+            return Some(past("queue_message", None, Some(queue), after, format!("a message to {queue} is JSON or text, and this one's data holds bytes")));
+        };
         if body.is_empty() {
-            return Some(format!("a message to {queue} is empty, and a queue takes 1 byte at least"));
+            return Some(past("queue_message", None, Some(queue), after, format!("a message to {queue} is empty, and a queue takes 1 byte at least")));
         }
         let most = largest(queue).unwrap_or(LARGEST);
         if body.len() as u64 > most {
-            return Some(format!("a message to {queue} is {} bytes, and it takes {most} at most", body.len()));
+            return Some(past("queue_largest", Some(most), Some(queue), after, format!("a message to {queue} is {} bytes, and it takes {most} at most", body.len())));
         }
     }
     None
@@ -1174,10 +1186,10 @@ pub(crate) mod tests {
     fn a_runs_messages_are_held_to_what_a_run_sends_and_what_the_queue_takes() {
         let send = |data: Value| (Capability::QueueSend("payouts".into()), Value::Record(BTreeMap::from([("data".to_string(), data)])));
         assert_eq!(past_limit(&[send(Value::Text("x".into()))], |_| Some(10)), None);
-        assert!(past_limit(&vec![send(Value::Text("x".into())); MAX_SENDS + 1], |_| None).unwrap().contains("100 messages at most"));
-        assert!(past_limit(&[send(Value::Text("12345678901".into()))], |_| Some(10)).unwrap().contains("11 bytes, and it takes 10 at most"));
-        assert!(past_limit(&[send(Value::Text(String::new()))], |_| None).unwrap().contains("1 byte at least"));
-        assert!(past_limit(&[send(Value::Bytes(vec![1]))], |_| None).unwrap().contains("holds bytes"));
+        assert!(past_limit(&vec![send(Value::Text("x".into())); MAX_SENDS + 1], |_| None).unwrap().why.contains("100 messages at most"));
+        assert!(past_limit(&[send(Value::Text("12345678901".into()))], |_| Some(10)).unwrap().why.contains("11 bytes, and it takes 10 at most"));
+        assert!(past_limit(&[send(Value::Text(String::new()))], |_| None).unwrap().why.contains("1 byte at least"));
+        assert!(past_limit(&[send(Value::Bytes(vec![1]))], |_| None).unwrap().why.contains("holds bytes"));
         // Text is sent as it is, anything else as JSON writes it.
         let record = Value::Record(BTreeMap::from([("id".to_string(), Value::Text("po_1".into())), ("n".to_string(), Value::Number(2.0))]));
         assert_eq!(body_of(&send(record).1).as_deref(), Some("{\"id\":\"po_1\",\"n\":2}"));

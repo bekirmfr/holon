@@ -317,7 +317,7 @@ pub fn capabilities_of(name: &str, params: &[Param]) -> Option<Capabilities> {
         "const"
         | "add" | "multiply" | "subtract" | "divide"
         | "compare" | "and" | "or" | "not" | "select"
-        | "math" | "max" | "min" | "aggregate" | "atan2" | "power" | "remainder" | "bitwise" | "number_test" | "to_number" | "number_format"
+        | "math" | "max" | "min" | "aggregate" | "atan2" | "power" | "remainder" | "negate" | "bitwise" | "number_test" | "to_number" | "number_format"
         | "concat" | "uppercase" | "lowercase" | "text_length" | "slice" | "index_of" | "split"
         | "text_at" | "code_at" | "from_codes" | "text_contains" | "trim" | "pad" | "repeat" | "replace" | "normalize"
         | "uri_encode" | "uri_decode" | "is_well_formed"
@@ -341,7 +341,7 @@ pub fn capabilities_of(name: &str, params: &[Param]) -> Option<Capabilities> {
         | "gzip" | "gunzip" | "zip" | "unzip"
         | "jwt_verify" | "jwt_decode"
         | "pgp_encrypt" | "pgp_verify" | "pgp_key"
-        | "to_text" | "as_text" | "is_truthy" | "guard" | "default" | "has_value" | "coalesce" | "equals" | "fail"
+        | "to_text" | "as_text" | "is_truthy" | "guard" | "default" | "has_value" | "drop_null" | "called_on" | "coalesce" | "equals" | "strict_equals" | "fail"
         | "fold" | "map" => vec![],
 
         // Effectful exemplars (classification only; execution is host-side). A state
@@ -1040,7 +1040,7 @@ mod tests {
         const PURE: &[&str] = &[
             "const", "add", "multiply",
             "subtract", "divide", "compare", "and", "or", "not", "select",
-            "math", "max", "min", "aggregate", "atan2", "power", "remainder", "bitwise", "number_test", "to_number", "number_format",
+            "math", "max", "min", "aggregate", "atan2", "power", "remainder", "negate", "bitwise", "number_test", "to_number", "number_format",
             "concat", "uppercase", "lowercase", "text_length", "slice", "index_of", "split",
             "text_at", "code_at", "from_codes", "text_contains", "trim", "pad", "repeat", "replace", "normalize", "uri_encode", "uri_decode", "is_well_formed",
             "list", "get", "append", "length", "sum",
@@ -1055,7 +1055,7 @@ mod tests {
             "gzip", "gunzip", "zip", "unzip",
             "jwt_verify", "jwt_decode",
             "pgp_encrypt", "pgp_verify", "pgp_key",
-            "join", "cons", "head", "tail", "is_empty", "pair", "some", "none", "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "coalesce", "equals", "fail", "fold", "map",
+            "join", "cons", "head", "tail", "is_empty", "pair", "some", "none", "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "called_on", "coalesce", "equals", "strict_equals", "fail", "fold", "map",
         ];
         for name in PURE {
             assert_eq!(kind_of(name, &[]), Some(Kind::Pure), "{name} should be Pure");

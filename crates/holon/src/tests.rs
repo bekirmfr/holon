@@ -108,6 +108,11 @@ mod lazy_saving;
 /// A unit already in the storage folder is neither written nor read again by a deploy, and a
 /// damaged one never ends in a deploy that says it worked for a flow that can't run.
 mod stored_units;
+/// A record kept of each format a run's line has been written in checks while it is this
+/// Holon's, and says which Holon checks it once it isn't.
+mod kept_records;
+/// A run the server dropped past a limit says which, and checks as one where Holon can.
+mod dropped_runs;
 /// The tests marked heavy are the ones the heavy workflow runs; the file rules name what is
 /// there, and count what Rust reads from docs/ and editor/ as code.
 mod heavy;
@@ -2626,7 +2631,7 @@ export const price = action((n) => {{
     let v2 = stage_text(&state, &quote("return n > 10 ? n * 3 : n * 2"));
     let r = body_json(replay(v2, ""));
     assert_eq!(counts(&r), (3, 2, 1, 0), "{r}");
-    assert_eq!((&r["runs"][0]["outcome"], &r["runs"][0]["why"]), (&serde_json::json!("differs"), &serde_json::json!(["its outputs"])), "{r}");
+    assert_eq!((&r["runs"][0]["outcome"], &r["runs"][0]["why"]), (&serde_json::json!("differs"), &serde_json::json!(["what the new version produces is not what the run produced"])), "{r}");
     assert_eq!(counts(&body_json(replay(v2, "&runs=2"))), (2, 1, 1, 0), "the last two");
 
     let asks = "import { action, flow } from \"holon\"
@@ -2644,7 +2649,7 @@ export const price = action(async (n) => {
     let r = body_json(replay(stage_text(&state, asks), ""));
     assert_eq!(counts(&r), (3, 0, 0, 3), "{r}");
     let why = r["runs"][0]["why"][0].as_str().unwrap();
-    assert!(why.starts_with("it sends GET https://api.example.com/rate, which the run didn't"), "{why}");
+    assert!(why.starts_with("the new version sends GET https://api.example.com/rate, which the run did not"), "{why}");
 
     let renamed = "import { action, flow } from \"holon\"
 
@@ -2654,7 +2659,7 @@ export const quote = action((n) => n * 2)
 ";
     let r = body_json(replay(stage_text(&state, renamed), ""));
     assert_eq!(counts(&r), (3, 0, 3, 0), "{r}");
-    assert_eq!(r["runs"][0]["why"], serde_json::json!(["the version has no action \"price\""]));
+    assert_eq!(r["runs"][0]["why"], serde_json::json!(["the new version has no action \"price\", which started the run"]));
 
     // It changed nothing: the deployment's log and state are as the runs left them.
     assert_eq!(log_entries(&state, "quote").len(), 3);
@@ -2770,7 +2775,7 @@ export const call = action(async (path) => {{
     // The body alone, from the answer the run had: it differs, and is told.
     let r = version("  const r = await api.get(path)
   return r.body");
-    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["its outputs"])), "{r}");
+    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["what the new version produces is not what the run produced"])), "{r}");
     let r = version("  const r = await api.get(path)
   return r");
     assert_eq!(r["same"], 1, "{r}");
@@ -2780,7 +2785,7 @@ export const call = action(async (path) => {{
   return [r, s]");
     assert_eq!(r["cant_tell"], 1, "{r}");
     // Named as it would go on the wire: plain HTTP, as the grant has it, where the request says https.
-    assert!(r["runs"][0]["why"][0].as_str().unwrap().starts_with(&format!("it sends GET http://{host}/more")), "{r}");
+    assert!(r["runs"][0]["why"][0].as_str().unwrap().starts_with(&format!("the new version sends GET http://{host}/more")), "{r}");
 }
 
 /// **Guards:** a replay needs no approval, and anyone who may read a deployment starts one with a
@@ -2836,7 +2841,7 @@ fn a_replay_is_bounded_whatever_the_version_does() {
     let r = body_json(replay(&state, version(&state, &many)));
     assert_eq!(counts(&r), [3, 0, 3, 0, 0], "requests: {r}");
     let why = r["runs"][0]["why"][0].as_str().unwrap();
-    assert!(why.starts_with("it doesn't finish within what the deployment is granted") && why.contains(&format!("more than {granted} outbound requests")), "requests: {why}");
+    assert!(why.starts_with("the new version does not finish within what the deployment is granted") && why.contains(&format!("more than {granted} outbound requests")), "requests: {why}");
 
     // The deadline: past it before the first run, none run, each counted, and said.
     state.replays = verify::Replays::new(2, Duration::ZERO);
@@ -3135,7 +3140,7 @@ fn a_run_id_is_recomputable_from_its_log_entry() {
 /// record writes the request's value as its mark; the id hashed it as it was (a limit, said in
 /// checking-runs.md), so verify takes the log's id as given, says why, and never that it differs.
 /// And a row of stated behaviour: a record made before this change (its id over a Basic credential
-/// as it was, its record marking it under its key) reads "its run id differs", never given, as a
+/// as it was, its record marking it under its key) reads "the run's id in its record is not the one made from what started it", never given, as a
 /// forged id on such a run would; one with no mark checks.
 ///
 /// **Why:** the id was a hash of the inputs as the run had them, and the record keeps it beside
@@ -3226,7 +3231,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     }
 
     // STATED BEHAVIOUR, not a bug to loosen: a record made before a run's id hashed what its record
-    // keeps (as servers made them until this change) reads "its run id differs". Its request
+    // keeps (as servers made them until this change) reads "the run's id in its record is not the one made from what started it". Its request
     // carried a guarded value under its key (here a Basic credential), and its id hashed that value
     // as it was. The record marks it where the start would have, so verify can't tell that old
     // record from one whose id or nonce was forged and the chain made again: taking such an id as
@@ -3278,7 +3283,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     let older = verify::Export { lines, head, ..export };
     let report = verify::check(&older, None, &BTreeMap::new());
     let said = verify::describe(&report, None);
-    if !said.contains(&format!("run {marked} DIFFERS: its run id")) || report.ids_given.contains(&marked) {
+    if !said.contains(&format!("run {marked} DIFFERS: {}", "the run's id in its record is not the one made from what started it")) || report.ids_given.contains(&marked) {
         wrong.push(format!("a record made before, with a credential: its run id doesn't read as differing: {said}"));
     }
     if !report.reruns.iter().any(|(s, r)| *s == plain && *r == verify::Rerun::Matched) {
@@ -3321,14 +3326,14 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     if report.ids_given != vec![1, 2] || !report.ok() || report.reruns.iter().any(|(_, r)| *r != verify::Rerun::Matched) {
         wrong.push(format!("holon verify, the guarded values met as a run went (ids given {:?}): {said}", report.ids_given));
     }
-    if said.contains("its run id") || !said.contains("a guarded value a call answered or a row held") {
+    if said.contains("the run's id in its record is not the one made from what started it") || !said.contains("a guarded value a call answered or a row held") {
         wrong.push(format!("holon verify doesn't name why the lookups' ids are taken as given: {said}"));
     }
 
     // And a piece of a secret a far side sent back (R70), which the caller sent too: the record
     // marks the piece wherever it stands, the request included, as a text computed from the
     // secret; the start can't know it before the reply. So the same as a guarded value met as the
-    // run went: the log's id taken as given, said, never "its run id differs". (Where R70 meets
+    // run went: the log's id taken as given, said, never "the run's id in its record is not the one made from what started it". (Where R70 meets
     // the run id: the start writes no mark a run makes as it goes.)
     let far = echoing_server(false);
     let text = format!(
@@ -3349,7 +3354,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{echo}/export"), vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let said = verify::describe(&report, None);
-    if report.ids_given != vec![entry["seq"].as_u64().unwrap()] || !report.ok() || said.contains("its run id") || !said.contains("a piece of one a far side sent back") {
+    if report.ids_given != vec![entry["seq"].as_u64().unwrap()] || !report.ok() || said.contains("the run's id in its record is not the one made from what started it") || !said.contains("a piece of one a host sent back") {
         wrong.push(format!("holon verify, a piece sent back that the caller sent too (ids given {:?}): {said}", report.ids_given));
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -3604,7 +3609,7 @@ fn a_durable_run_waits_resumes_by_token_and_expires() {
         let children = vec![
             iface("resume_token", vec![frozen("await", "paid")]),
             iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-            iface("field", vec![frozen("name", field)]),
+            iface("field", vec![frozen("name", field), frozen("missing", "fail")]),
             test_store_write("paid"),
         ];
         let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4446,7 +4451,7 @@ fn a_waiting_runs_record_is_sealed_on_disk() {
     let children = vec![
         iface("resume_token", vec![frozen("await", "paid")]),
         iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-        iface("field", vec![frozen("name", "method")]),
+        iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
         test_store_write("paid"),
     ];
     let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4526,7 +4531,7 @@ fn a_waiting_run_is_sealed_on_disk_with_secrets_in_memory_too() {
     let children = vec![
         iface("resume_token", vec![frozen("await", "paid")]),
         iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-        iface("field", vec![frozen("name", "method")]),
+        iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
         test_store_write("paid"),
     ];
     let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4571,7 +4576,7 @@ fn a_token_resumes_its_run_once_however_many_requests_carry_it() {
     let children = vec![
         iface("resume_token", vec![frozen("await", "paid")]),
         iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-        iface("field", vec![frozen("name", "method")]),
+        iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
         test_store_write("paid"),
     ];
     let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4638,7 +4643,7 @@ fn waiting_is_held_to_the_granted_limits() {
         let children = vec![
             iface("resume_token", vec![frozen("await", "paid")]),
             iface("await", vec![frozen("name", "paid"), frozen("expires", expires)]),
-            iface("field", vec![frozen("name", "method")]),
+            iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
             test_store_write("paid"),
         ];
         let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -5241,8 +5246,9 @@ fn leaf(name: &str, params: Vec<Param>, inputs: Vec<(&str, Type)>, out: Type) ->
         inputs: inputs
             .into_iter()
             .map(|(n, ty)| Port { name: n.into(), ty })
-            // A pure step that can fail takes its reach last (S2 step 2), tied by `endpoint`.
-            .chain(holon_core::given_nothing(name).map(|_| Port { name: holon_core::TRIGGER.into(), ty: Type::Any }))
+            // A pure step that can fail takes its reach last (S2 step 2), and so do a read of a
+            // part and a comparison (stage 3 steps 4 and 5), tied by `endpoint`.
+            .chain(holon_core::pure_and_reached(name).then(|| Port { name: holon_core::TRIGGER.into(), ty: Type::Any }))
             .collect(),
         // A step that can fail gives its failure on a second output (core's `CAN_FAIL`).
         outputs: std::iter::once(Port { name: "out".into(), ty: out })
@@ -5290,11 +5296,12 @@ fn endpoint(state: &AppState, method: &str, path: &str, children: Vec<Unit>, mut
 /// 204, the write being its only output).
 fn todo_server(state: &AppState, port: &str) -> Hash {
     let todos = || leaf("default", vec![Param::frozen("type", "Json"), Param::frozen("value", "{}")], vec![("value", Type::Any)], Type::Any);
-    let field = |name: &str| leaf("field", vec![Param::frozen("name", name)], vec![("record", Type::Record)], Type::Any);
+    let field = |name: &str| leaf("field", vec![Param::frozen("name", name), Param::frozen("missing", "fail")], vec![("record", Type::Record)], Type::Any);
     let keyed = |name: &str, extra: Vec<(&'static str, Type)>, out: Type| {
         let mut inputs = vec![("record", Type::Record), ("key", Type::Text)];
         inputs.extend(extra);
-        leaf(name, vec![], inputs, out)
+        // The catalog's settings (`lookup`'s `missing`), as a leaf placed from the palette has.
+        leaf(name, holon_core::interface_of(name).expect("a keyed leaf").params, inputs, out)
     };
     let e = |fc, fp, tc, tp| Edge { from_child: fc, from_port: fp, to_child: tc, to_port: tp };
     let list = endpoint(state, "GET", "/todos", vec![test_store_read("todos"), todos()], vec![e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)], 0);
@@ -5409,13 +5416,13 @@ fn a_collection_keeps_items_by_key_across_runs_and_restarts() {
     let iface = |name: &str, params: Vec<Param>| Unit { params, ..holon_core::interface_of(name).unwrap() };
     let frozen = |k: &str, v: &str| Param::frozen(k, v);
     let items = || frozen("collection", "items");
-    let id = || vec![iface("field", vec![frozen("name", "params")]), iface("field", vec![frozen("name", "id")])];
+    let id = || vec![iface("field", vec![frozen("name", "params"), frozen("missing", "fail")]), iface("field", vec![frozen("name", "id"), frozen("missing", "fail")])];
 
     let put = endpoint(
         &state,
         "PUT",
         "/items/:id",
-        [id(), vec![iface("field", vec![frozen("name", "body")]), iface("json_parse", vec![]), iface("collection_put", vec![items()])]].concat(),
+        [id(), vec![iface("field", vec![frozen("name", "body"), frozen("missing", "fail")]), iface("json_parse", vec![]), iface("collection_put", vec![items()])]].concat(),
         vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(BOUNDARY, 0, 2, 0), e(2, 0, 3, 0), e(1, 0, 4, 0), e(3, 0, 4, 1), e(3, 0, BOUNDARY, 0), e(4, 0, BOUNDARY, 1)],
         1,
     );
@@ -5432,8 +5439,8 @@ fn a_collection_keeps_items_by_key_across_runs_and_restarts() {
         "GET",
         "/items",
         vec![
-            iface("field", vec![frozen("name", "query")]),
-            iface("field", vec![frozen("name", "after")]),
+            iface("field", vec![frozen("name", "query"), frozen("missing", "fail")]),
+            iface("field", vec![frozen("name", "after"), frozen("missing", "fail")]),
             iface("default", vec![frozen("value", ""), frozen("type", "Text")]),
             iface("collection_list", vec![items(), frozen("limit", "2")]),
         ],
@@ -6431,7 +6438,7 @@ on.file.created(inbox, (f) => {{
     // handler panicked before its run has none (G3's limit). Nothing of the deployment beside it
     // failed.
     let failed = |name: &str| -> Vec<String> {
-        log_entries(&state, name).iter().filter(|e| e["error"].as_str().is_some_and(|e| e.starts_with(crate::firing::PANICKED))).map(|e| e["kind"].as_str().unwrap().to_string()).collect()
+        log_entries(&state, name).iter().filter(|e| e["error"].as_str().is_some_and(crate::firing::crashed)).map(|e| e["kind"].as_str().unwrap().to_string()).collect()
     };
     let mut expected: Vec<String> = rows.iter().filter_map(|row| row.logged.map(String::from)).collect();
     expected.sort();
@@ -6444,6 +6451,77 @@ on.file.created(inbox, (f) => {{
         assert_eq!(route(&state, &req("POST", &format!("/deployments/{name}/stop"), vec![])).status_code, 200);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** the record of a run that crashed says so in the owner's words ("it crashed: …",
+/// `firing::CRASHED`), and that record, and one kept before records said it ("it panicked: …",
+/// `firing::PANICKED`), each read as a crash end to end. Three runs, the middle one crashing: its
+/// record keeps the new words; the export, as it is and with that record in the older words and
+/// the lines chained again as the server then chained them, each checks with its own witnessed
+/// head: the chain unbroken, the run before and after it run again and matched, the crashed one
+/// failed to check, quoting its record's error as it is, and the run after it beginning from the
+/// state the run before it left (a crashed run began from none and left none); exit 3.
+///
+/// **Why:** the owner's answer 2 (2026-12-27, "Yes, crashed"): a crash's record said "it
+/// panicked". Holon tells a crash by its record's opening (`firing::crashed`), so the records kept
+/// before still have to read as crashes: told only the new opening, an older crash would read as
+/// an ordinary failure, run again and said to differ, and the state after it as not following.
+///
+/// **If it fails:** "the new words" means the server's record of a crash is no longer the owner's
+/// words; "older" names what an older record no longer reads as (the crash, the chain, the state
+/// after it, the exit).
+#[test]
+fn a_crashed_runs_record_reads_as_a_crash_whether_it_says_crashed_or_panicked() {
+    use crate::listeners::panic_for_tests as fault;
+    let state = test_state();
+    let text = format!(
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"crash-words\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/hit\", () => `hit ${{++state.hits}}`)\n",
+        free_port()
+    );
+    let slug = deploy_plain_text(&state, &text);
+    assert_eq!(data_call(&state, &slug, "POST", "/hit", "").1, "hit 1");
+    fault::on(&format!("a run of {slug}"));
+    let crashed = data_call(&state, &slug, "POST", "/hit", "");
+    fault::off(&format!("a run of {slug}"));
+    assert_eq!(crashed.0, 500, "its caller is told: {}", crashed.1);
+    assert_eq!(data_call(&state, &slug, "POST", "/hit", "").1, "hit 2", "the crash left no state");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(values.len(), 3);
+    let new = "it crashed: a fault in Holon, named on the server's console; what the run had sent or written by then is not in its record";
+    assert_eq!(values[1]["error"], new, "the new words");
+    assert!(firing::crashed(new) && new.starts_with(firing::CRASHED));
+    // As the server wrote a crash's record before: the words, then the lines chained again.
+    let older = format!("{}a fault in Holon, named on the server's console. What it had sent or written by then isn't in this record", firing::PANICKED);
+    let mut lines = export.lines[..1].to_vec();
+    for (i, v) in values.iter().enumerate().skip(1) {
+        let mut v = v.clone();
+        if i == 1 {
+            v["error"] = older.clone().into();
+        }
+        v["prev"] = recorder::line_hash(lines.last().unwrap()).into();
+        lines.push(serde_json::to_string(&v).unwrap());
+    }
+    let head = recorder::line_hash(lines.last().unwrap());
+    let before = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+
+    let seqs: Vec<u64> = values.iter().map(|v| v["seq"].as_u64().unwrap()).collect();
+    for (what, export, error) in [("new", &export, new), ("older", &before, older.as_str())] {
+        let report = verify::check(export, Some(&export.head), &BTreeMap::new());
+        let said = verify::describe(&report, None);
+        assert!(report.ok() && report.witnessed == Some(Some(seqs[2])) && said.contains("chain: unbroken"), "{what}: its chain and head:\n{said}");
+        let why = format!("it crashed, and the record keeps nothing done before the crash (the record's error: {error})");
+        let came: Vec<(u64, String)> = report.reruns.iter().map(|(s, r)| (*s, format!("{r:?}"))).collect();
+        let expected = vec![(seqs[0], format!("{:?}", verify::Rerun::Matched)), (seqs[1], format!("{:?}", verify::Rerun::Skipped(why))), (seqs[2], format!("{:?}", verify::Rerun::Matched))];
+        assert_eq!(came, expected, "{what}: the crash:\n{said}");
+        assert!(said.contains(&format!("Failed to check: run {} crashed, and the record keeps nothing done before the crash (the record's error: {error})", seqs[1])), "{what}:\n{said}");
+        let states = report.states.as_ref().expect("its runs kept the state they left");
+        assert!(states.began.contains(&seqs[2]) && states.breaks.is_empty() && states.unchecked.is_empty(), "{what}: the state after it:\n{said}");
+        let file = unique_temp_path("crash-words");
+        std::fs::write(&file, serde_json::to_vec(export).unwrap()).unwrap();
+        assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{what}: the exit:\n{said}");
+        let _ = std::fs::remove_file(&file);
+    }
 }
 
 /// **Guards:** a server told to stop starts no run, whichever way a run starts, and the runs going
@@ -6761,7 +6839,7 @@ fn a_bulk_route_extends_the_stored_list_with_an_array() {
         "POST",
         "/todos/bulk",
         vec![
-            leaf("field", vec![Param::frozen("name", "body")], vec![("record", Type::Record)], Type::Any),
+            leaf("field", vec![Param::frozen("name", "body"), Param::frozen("missing", "fail")], vec![("record", Type::Record)], Type::Any),
             leaf("json_parse", vec![], vec![("text", Type::Text)], Type::Any),
             test_store_read("todos"),
             empty(),
@@ -8869,17 +8947,17 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     let s = report.states.as_ref().unwrap();
     assert_eq!((&s.began, &s.breaks), (&vec![1, 2], &vec![]));
 
-    // A second apart, each is checked whole: the first began from nothing, as a log's first does.
+    // A second apart, each is checked whole: the first began from nothing, as a deployment's first run does.
     let apart = rechained(&|_, _| {});
     let report = verify::check(&apart, None, &BTreeMap::new());
     assert!(report.ok(), "{}", verify::describe(&report, None));
     assert_eq!(states(&apart), (vec![1, 2], vec![], vec![0, 1, 2], vec![]));
     let text = verify::describe(&report, None);
     assert!(
-        text.contains("state: run 0 began from nothing, as a log's first does; 2 runs began from the state the run before them left, 3 left what their writes make of the one they began with"),
+        text.contains("state: run 0 began from nothing, as a deployment's first run does; 2 runs began from the state the run before them left, and 3 left what their writes make of the state they began with"),
         "{text}"
     );
-    assert!(report.complete() && !text.contains("state not checked") && text.ends_with("ok\n"), "{text}");
+    assert!(report.complete() && !text.contains(verify::FAILED_TO_CHECK) && text.ends_with("ok\n"), "{text}");
     // From its second run on, an export begins after the log's first: what the first left, which
     // the second began from, isn't in it. Nothing fails, and not everything was checked: exit 3.
     let later = verify::Export { lines: apart.lines[1..].to_vec(), ..serde_json::from_value(serde_json::to_value(&apart).unwrap()).unwrap() };
@@ -8887,7 +8965,7 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     let text = verify::describe(&report, None);
     assert!(report.ok() && !report.complete(), "{text}");
     assert_eq!(report.states.as_ref().unwrap().unchecked[verify::NONE_BEFORE], vec![1], "{text}");
-    assert!(text.ends_with("INCOMPLETE: nothing here fails, but not every run's state was checked (said above)\n"), "{text}");
+    assert!(text.contains("  Failed to check where run 1 began: the export begins after the deployment's first run and holds no run it could have begun after") && text.ends_with(verify::INCOMPLETE), "{text}");
     // The log's first line, saying it began from a state: not from nothing, so not checked.
     let said_more = rechained(&|i, v| {
         if i == 0 {
@@ -8909,11 +8987,11 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     assert!(report.reruns.iter().all(|(_, r)| *r == verify::Rerun::Matched), "{:?}", report.reruns);
     assert!(!report.ok());
     let breaks = vec![
-        (1, "the state it left isn't the one it began with, its writes applied".to_string()),
-        (2, "it began after run 1's commit, from a state other than the one that run left".to_string()),
+        (1, "the state its record says it left is not what its writes, when run again, make of the state it began with".to_string()),
+        (2, "its record says it began after run 1's commit, but the state it says it began with is not the one run 1 left".to_string()),
     ];
     assert_eq!(states(&forged).3, breaks);
-    assert!(verify::describe(&report, None).contains("run 2's state DOESN'T FOLLOW: it began after run 1's commit, from a state other than the one that run left"));
+    assert!(verify::describe(&report, None).contains("run 2's state DOESN'T FOLLOW: its record says it began after run 1's commit, but the state it says it began with is not the one run 1 left"));
 
     // Run 2 began from the state run 1 began with, as it would have beside it: it follows, and
     // what it left (beside another) is checked in no later run's state. Its line is without the
@@ -8940,13 +9018,13 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     assert!(report.ok(), "{}", verify::describe(&report, None));
     let s = report.states.as_ref().unwrap();
     assert_eq!((&s.began, &s.restored), (&vec![1, 2, 3], &vec![3]));
-    assert!(verify::describe(&report, None).contains("(1 of them after a restore, from the state it put back)"));
+    assert!(verify::describe(&report, None).contains("(1 of them began after a restore, from the state the restore put back)"));
     // Its event rewritten to say run 1's was put back: run 3 didn't begin from that.
     let mut changed = verify::Export { ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let restored = changed.events.iter().position(|l| l.contains("\"restore\"")).unwrap();
     changed.events[restored] = changed.events[restored].replace("\"run 0\"", "\"run 1\"");
     let s = verify::check(&changed, None, &BTreeMap::new()).states.unwrap();
-    assert_eq!(s.breaks, vec![(3, "it began from a state other than the one the restore before it put back (run 1's)".to_string())]);
+    assert_eq!(s.breaks, vec![(3, "the state its record says it began with is not the one the restore before it put back (the state run 1 left)".to_string())]);
 }
 
 /// A deployment's runs, exported and checked offline: every run runs again to what its entry
@@ -8990,7 +9068,7 @@ fn exported_runs_verify_and_a_rewritten_log_doesnt() {
     forged.head = prev;
     let report = verify::check(&forged, Some(&export.head), &BTreeMap::new());
     assert!(report.breaks.is_empty(), "re-chained, it links");
-    assert_eq!(report.reruns[1], (1, verify::Rerun::Differs("the effects it performed".into())));
+    assert_eq!(report.reruns[1], (1, verify::Rerun::Differs("what the run does when run again (its writes, deletes, sends and log lines) is not what its record lists".into())));
     assert_eq!(report.witnessed, Some(None), "the witnessed head isn't in the rewritten log");
     assert!(!report.ok());
 
@@ -9024,7 +9102,7 @@ fn one_run_exported_alone_verifies_and_a_changed_one_doesnt() {
     assert!(report.ok(), "{}", verify::describe(&report, None));
     assert_eq!((report.runs, report.reruns[0].1 == verify::Rerun::Matched), (1, true));
     let said = verify::describe(&report, Some(&one.head));
-    assert!(said.contains(&format!("run 1 alone: the line before it hashes to {}", &recorder::line_hash(&whole.lines[0])[..12])), "{said}");
+    assert!(said.contains(&format!("run 1 alone: its record follows a record with the fingerprint {}", &recorder::line_hash(&whole.lines[0])[..12])), "{said}");
 
     // What it performed changed, and its line hashed again: it no longer runs to its entry.
     let mut changed: verify::Export = serde_json::from_value(serde_json::to_value(&one).unwrap()).unwrap();
@@ -9035,7 +9113,7 @@ fn one_run_exported_alone_verifies_and_a_changed_one_doesnt() {
     changed.lines = vec![serde_json::to_string(&v).unwrap()];
     changed.head = recorder::line_hash(&changed.lines[0]);
     let report = verify::check(&changed, None, &BTreeMap::new());
-    assert_eq!(report.reruns[0], (1, verify::Rerun::Differs("the effects it performed".into())));
+    assert_eq!(report.reruns[0], (1, verify::Rerun::Differs("what the run does when run again (its writes, deletes, sends and log lines) is not what its record lists".into())));
     assert!(!report.ok());
     // Changed, its head left as it was: the head doesn't match.
     changed.head = one.head.clone();
@@ -9245,13 +9323,13 @@ route.post(\"/sign\", (req) => {answer})
     };
     // The log holds the key's placeholder: what the signing gives with it isn't the run's.
     let r = replay(&text);
-    assert_eq!((&r["cant_tell"], &r["runs"][0]["why"][0]), (&serde_json::json!(1), &serde_json::json!("it computes with a secret, a token or a tainted value, which the log never holds")), "{r}");
+    assert_eq!((&r["cant_tell"], &r["runs"][0]["why"][0]), (&serde_json::json!(1), &serde_json::json!(verify::USES_WHAT_IS_NEVER_HELD)), "{r}");
     // One that passes the key along computes the same with its placeholder, and is told.
     let r = replay(&signer("({ signed: req.body, key: signing_key }).signed"));
-    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["its answer"])), "{r}");
+    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["the answer the new version gives is not the answer the run gave"])), "{r}");
     assert_eq!((&r["runs"][0]["status"], &r["runs"][0]["now_status"]), (&serde_json::json!(200), &serde_json::json!(200)));
     let r = replay(&signer("status(503)"));
-    assert_eq!(r["runs"][0]["why"][0], "it answers 503 where it answered 200", "{r}");
+    assert_eq!(r["runs"][0]["why"][0], "the new version answers with status code 503, where the run answered with 200", "{r}");
 }
 
 /// Guards: a replay computes a node fed a secret, a token or a tainted value (`Fed`: twice, with
@@ -9292,8 +9370,8 @@ fn a_replay_computes_with_a_secret_on_a_budget_of_its_own() {
         let r = verify::replay(&export, unit, &resolver, 1, &verify::Granted { request: limits, clock: limits }, std::time::Instant::now() + Duration::from_secs(3600), &BTreeSet::new());
         (r.differ, r.cant_tell, r.runs[0].why.join("; "))
     };
-    let computed = |r: (usize, usize, String)| r.0 == 1 && r.2 == "its answer";
-    let too_much = |r: &(usize, usize, String)| r.1 == 1 && r.2.contains("more than a replay does in a round");
+    let computed = |r: (usize, usize, String)| r.0 == 1 && r.2 == "the answer the new version gives is not the answer the run gave";
+    let too_much = |r: &(usize, usize, String)| r.1 == 1 && r.2.starts_with(verify::USES_MORE_THAN_A_ROUND);
     let rows: [(&str, &str, holon_host::Limits, bool); 7] = [
         ("steps, within", mapped, again.clone(), true),
         ("steps, past", mapped, holon_host::Limits { max_steps: 100, ..again.clone() }, false),
@@ -9340,11 +9418,11 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
     assert_eq!(stood.iter().map(|s| s.leaf.as_str()).collect::<Vec<_>>(), ["hmac_sha256"], "one node stood in for: the signing");
     assert!(stood[0].secrets[0].starts_with("signing_key v1 #") && stood[0].tokens.is_empty(), "named by its secret, as the entry shows it: {stood:?}");
     let said = verify::describe(&report, None);
-    assert!(said.contains("1 run: 0 checked given what the log kept for 1 node fed a secret"), "{said}");
+    assert!(said.contains("run 0 was checked using what the record kept for 1 step fed a secret"), "{said}");
     // The report names the step it took on trust, and the line that says the run matched says it
     // matched given that step: a matching run never reads as more than it is.
-    assert!(said.contains("re-ran 1 runs: each produced what its log entry says, 1 of them given what the log kept for a step (named below)"), "{said}");
-    assert!(said.contains("    hmac_sha256 fed the secret signing_key v1 #") && said.contains(": 1 node in 1 run: 0, as recorded"), "{said}");
+    assert!(said.contains("1 run, run again, did what its record says, using what the record kept for a step, not computed again (named below)"), "{said}");
+    assert!(said.contains("    hmac_sha256 fed version 1 of the secret \"signing_key\" (fingerprint #") && said.contains(": 1 step in run 0, taken as recorded"), "{said}");
     assert!(!said.contains(value), "nothing of the value: {said}");
     assert!(report.ok(), "{}", verify::describe(&report, None));
 
@@ -9363,7 +9441,7 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
     let (forged, head) = rechained(serde_json::to_string(&v).unwrap());
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
     assert!(report.breaks.is_empty(), "re-chained, it links");
-    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("its outputs".into()))], "{}", verify::describe(&report, None));
+    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("what the run produces when run again is not what its record says it produced".into()))], "{}", verify::describe(&report, None));
     assert!(!report.ok(), "the forged export fails: {}", verify::describe(&report, None));
     // Rewritten everywhere, the signing node's own recorded output too, it passes: what a node
     // fed a secret produced is taken from the log, not checked. That is the trust that remains.
@@ -9372,7 +9450,7 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
     assert_eq!(report.reruns, vec![(0, verify::Rerun::Matched)], "{}", verify::describe(&report, None));
     assert_eq!(report.given[&0].len(), 1);
     // Which is why the report names it: the forged signature rests on this line alone.
-    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed the secret signing_key v1 #"), "{}", verify::describe(&report, None));
+    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed version 1 of the secret \"signing_key\" (fingerprint #"), "{}", verify::describe(&report, None));
 }
 
 /// A condition reads a value that isn't a Boolean as JavaScript does (`!""` is true, `[]` is
@@ -9429,7 +9507,7 @@ fn a_look_alike_of_a_placeholder_is_computed_with_not_taken_as_given() {
     let head = recorder::line_hash(&line);
     let forged = verify::Export { lines: vec![line], head: head.clone(), ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
-    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("its outputs, the steps it took (its timeline), what it answered".into()))], "{}", verify::describe(&report, None));
+    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("what the run produces when run again is not what its record says it produced; the steps the run takes when run again, or what each step gives, are not the ones in its record; the answer the run gives when run again is not the answer in its record".into()))], "{}", verify::describe(&report, None));
 }
 
 /// A run that received a real token was given its id from the value, which the log never holds
@@ -9464,7 +9542,7 @@ fn a_run_that_received_a_secret_or_a_token_keeps_its_logged_run_id() {
     let (request, resume) = (entry("POST /me"), entry("GET /paid/:token"));
     assert!(!report.ids_given.contains(&request["seq"].as_u64().unwrap()), "the request carried the secret, hashed as its mark: {}", verify::describe(&report, None));
     assert!(report.ids_given.contains(&resume["seq"].as_u64().unwrap()), "the resume carried the token: {}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("checked given the run id the log kept"), "{}", verify::describe(&report, None));
+    assert!(verify::describe(&report, None).contains("id in its record, not made again"), "{}", verify::describe(&report, None));
 }
 
 /// **Guards:** a secret is the secret in every spelling JSON gives it. A flow sends its secret as
@@ -10201,7 +10279,7 @@ fn what_is_read_from_a_reply_that_sent_the_secret_back_is_the_secrets() {
                 // reply, so it is made only where the parse didn't fail: with the parse's outputs
                 // gone the check can't tell the write was reached, and doesn't run the line again.
                 // Still no forgery found (the stated limit), now said as not checked.
-                ("a step that read the reply taken out of its line", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::Value::Null), Says::Skipped("past a step whose outputs its line doesn't keep")),
+                ("a step that read the reply taken out of its line", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::Value::Null), Says::Skipped("through a step the record doesn't keep")),
                 ("a name in the reply as read changed", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::from_str(&v["timeline"][read]["outputs"].to_string().replace("Alice Example", "Bob Example")).unwrap()), Says::Differs),
             ];
             for (what, line, change, says) in changes {
@@ -11212,7 +11290,7 @@ route.post("/go", async (req) => {{
     let report = verify::check(&export, None, &BTreeMap::new());
     assert!(report.ok(), "{}", verify::describe(&report, None));
     assert_eq!((report.secret_requests, report.secrets_outside.len()), (2, 0), "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("secrets: 2 outbound requests carried one, each to a host its approval shows it going to"));
+    assert!(verify::describe(&report, None).contains("secrets: 2 outbound requests carried a secret, each to a host the version's approval shows that secret going to"));
 
     // Changed to say the first went to the other host, it is caught (and the chain breaks).
     let mut changed: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
@@ -11220,7 +11298,7 @@ route.post("/go", async (req) => {{
     let report = verify::check(&changed, None, &BTreeMap::new());
     assert!(!report.ok());
     assert_eq!(report.secrets_outside, vec![(0, "token".to_string(), other.clone())], "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains(&format!("run 0 SENT the secret \"token\" to {other}, where its approval doesn't show it going")));
+    assert!(verify::describe(&report, None).contains(&format!("run 0 SENT the secret \"token\" to {other}, where the version's approval does not show it going")));
 }
 
 /// **Guards:** what `holon verify` makes of runs that read a secret. A step fed the secret can't be
@@ -11269,18 +11347,18 @@ route.get("/basic", (req) => {
     // of that run is taken from the log; and every leaf the report names is one a run's record
     // stood in for, no more and no fewer.
     assert!(report.given.is_empty(), "nothing taken as recorded: {text}");
-    assert!(text.contains("re-ran 1 runs: each produced what its log entry says\n"), "{text}");
-    let named: BTreeSet<&str> = text.lines().filter(|l| l.starts_with("    ") && l.ends_with(", as recorded")).filter_map(|l| l.trim_start().split(' ').next()).collect();
+    assert!(text.contains("1 run, run again, did what its record says\n"), "{text}");
+    let named: BTreeSet<&str> = text.lines().filter(|l| l.starts_with("    ") && l.ends_with(", taken as recorded")).filter_map(|l| l.trim_start().split(' ').next()).collect();
     let stood: BTreeSet<&str> = report.given.values().flatten().map(|s| s.leaf.as_str()).collect();
     assert_eq!(named, stood, "{text}");
-    assert!(!text.contains("fed a placeholder"), "each says what it was fed: {text}");
+    assert!(!text.contains("fed a stand-in"), "each says what it was fed: {text}");
     assert!(!text.contains("a-dummy-token-for-tests"), "nothing of the value: {text}");
     // The Basic header alone a mark would stand for; whether the token is long is a true or
     // false, which none does: the reason names a leaf, the secret and why.
     match &report.reruns[1].1 {
         verify::Rerun::Skipped(why) => {
-            assert!(why.starts_with('`') && (why.contains("computed a number from the secret api_token: ") || why.contains("computed a true or false from the secret api_token: ")), "{why}");
-            assert!(why.ends_with(verify::MARK_STANDS_FOR), "{why}");
+            assert!(why.starts_with("it made a number from the secret api_token in the step `") || why.starts_with("it made a true or false from the secret api_token in the step `"), "{why}");
+            assert!(why.ends_with(&format!(", and without the secret {}", verify::ONLY_A_LONG_TEXT)), "{why}");
         }
         other => panic!("a run that computed a true or false from the secret is not run again: {other:?}\n{text}"),
     }
@@ -11327,7 +11405,7 @@ route.get("/me", (req) => {
     // which reads as any other, so that one check is taken as recorded, and named.
     assert_eq!(report.given.keys().copied().collect::<Vec<_>>(), [1], "{said}");
     assert_eq!(report.given[&1].iter().map(|s| (s.leaf.as_str(), s.tainted.join(","))).collect::<Vec<_>>(), [("secure_equals", "authorization".to_string())], "{said}");
-    assert!(said.contains("re-ran 3 runs: each produced what its log entry says, 1 of them given what the log kept for a step (named below)"), "{said}");
+    assert!(said.contains("3 runs, run again, did what their records say, 1 of them using what the record kept for a step, not computed again (named below)"), "{said}");
 
     // Someone with the data folder turns the right token's check, in the node's own record, and
     // chains the line again: computed on the marks it is true, and the record says false.
@@ -11342,7 +11420,7 @@ route.get("/me", (req) => {
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
     assert!(report.breaks.is_empty(), "re-chained, it links");
     let came_to = &report.reruns[2].1;
-    assert_eq!(*came_to, verify::Rerun::Differs("what a step computed on its marks gives, from what the log recorded for it, the steps it took (its timeline)".into()), "{}", verify::describe(&report, None));
+    assert_eq!(*came_to, verify::Rerun::Differs("a step that only passes on or compares a hidden secret gives, when run again, something other than its record says; the steps the run takes when run again, or what each step gives, are not the ones in its record".into()), "{}", verify::describe(&report, None));
     assert!(!report.ok());
 }
 
@@ -11408,11 +11486,11 @@ route.post("/sign", (req) => hmac_sha256(signing_key, req.body) ?? status(400))
     };
     let print = said(1).0.split_once(" #").unwrap().1.to_string();
     let (came_to, ok) = rechained(&|v| v["committed"]["signing_key"]["commitment"] = serde_json::json!("0".repeat(64)));
-    assert_eq!(came_to, verify::Rerun::Differs(format!("the commitment its entry has for the secret signing_key v1 #{print}: run 0 recorded another for the same value")));
+    assert_eq!(came_to, verify::Rerun::Differs(format!("its record's commitment to version 1 of the secret \"signing_key\" (fingerprint #{print}) is not the one run 0's record gives for the same value")));
     assert!(!ok);
     // To something that is no commitment.
     let (came_to, ok) = rechained(&|v| v["committed"]["signing_key"]["commitment"] = serde_json::json!("not one"));
-    assert_eq!(came_to, verify::Rerun::Differs("what its entry says the secret \"signing_key\" is held to isn't a kind and a commitment".into()));
+    assert_eq!(came_to, verify::Rerun::Differs("its record's commitment to the secret \"signing_key\" is not written as the server writes one (a kind, local or reference, and 64 hex digits)".into()));
     assert!(!ok);
     // Taken out: the key that marks what a run computes from a secret is made of a
     // commitment's salt, and the server withholds without one, so a line that withholds
@@ -11422,7 +11500,7 @@ route.post("/sign", (req) => hmac_sha256(signing_key, req.body) ?? status(400))
     });
     assert_eq!(
         came_to,
-        verify::Rerun::Differs("its line says it withholds nothing the run computed from a secret, and commits to no secret: the server has no key to mark such values without one".into())
+        verify::Rerun::Differs("its record says it withholds nothing the run computed from a secret, but it holds no commitment to a secret, and without one the server withholds such values".into())
     );
     assert!(!ok);
 }
@@ -11467,19 +11545,19 @@ fn what_is_taken_from_the_log_agrees_with_itself_across_an_export() {
     // To another signature of the right shape: run 0 recorded other for the same body.
     let forged: String = again.chars().rev().collect();
     let (came_to, ok, said) = rewritten(&forged);
-    assert_eq!(came_to, verify::Rerun::Differs("what the log recorded for hmac_sha256, taken from it: run 0 recorded other for the same inputs".into()), "{said}");
+    assert_eq!(came_to, verify::Rerun::Differs("its record and run 0's record give different values for a hmac_sha256 step fed the same inputs".into()), "{said}");
     assert!(!ok, "{said}");
     // To the signature the other body got: of the right shape, and a real one, but not this
     // body's, as run 0 says.
     let (came_to, _, said) = rewritten(&other);
-    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("run 0 recorded other")), "{said}");
+    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("its record and run 0's record give different values")), "{said}");
     // Cut short: no HMAC-SHA-256 is 30 bytes, whatever the secret.
     let (came_to, ok, said) = rewritten(&again[..60]);
-    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("the shape of what the log recorded for a step taken from it")), "{said}");
+    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("its record says a step gave a kind of value that step can never give")), "{said}");
     assert!(!ok, "{said}");
     // And not hex at all.
     let (came_to, _, said) = rewritten(&"z".repeat(64));
-    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("the shape of")), "{said}");
+    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("a kind of value that step can never give")), "{said}");
 
     // The other body's line rewritten the same way has no second run to be held to, and passes:
     // what one record of a node fed a secret says is taken from the log.
@@ -11493,7 +11571,7 @@ fn what_is_taken_from_the_log_agrees_with_itself_across_an_export() {
     let alone = verify::Export { lines, head: head.clone(), ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let report = verify::check(&alone, Some(&head), &BTreeMap::new());
     assert_eq!(report.reruns[1].1, verify::Rerun::Matched, "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed the secret signing_key v1 #"), "and it is named: {}", verify::describe(&report, None));
+    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed version 1 of the secret \"signing_key\" (fingerprint #"), "and it is named: {}", verify::describe(&report, None));
 }
 
 /// The server's own secret, bound once for every deployment that reads it, with where it may go:
@@ -11665,17 +11743,17 @@ route.post("/open", async (req) => {{
     assert!(!export.lines[0].contains(token) && !export.lines[1].contains(token));
     let report = verify::check(&export, Some(&export.head), &BTreeMap::new());
     assert_eq!(report.reruns[0], (0, verify::Rerun::Matched), "{}", verify::describe(&report, None));
-    assert!(matches!(&report.reruns[1], (1, verify::Rerun::Skipped(why)) if why.contains("wrote a secret's value")), "{}", verify::describe(&report, None));
+    assert!(matches!(&report.reruns[1], (1, verify::Rerun::Skipped(why)) if why == verify::SECRET_STORED), "{}", verify::describe(&report, None));
     assert!(report.ok(), "{}", verify::describe(&report, None));
-    // Where the token went: to the host its approval shows what is answered to the secret going.
+    // Where the token went: to the host the version's approval shows what is answered to the secret going.
     assert_eq!((report.token_requests, report.tokens_outside.len()), (1, 0), "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("tokens: 1 outbound request carried what a call answered to a secret, each to a host its approval shows that going to"));
+    assert!(verify::describe(&report, None).contains("tokens: 1 outbound request carried what a call answered to a secret, and went to a host the version's approval shows what is answered to that secret going to"));
     // Changed to say it went elsewhere, it is caught.
     let mut changed = export;
     changed.lines[0] = changed.lines[0].replace(&format!("{host}/name"), "elsewhere.test/name");
     let report = verify::check(&changed, None, &BTreeMap::new());
     assert_eq!(report.tokens_outside, vec![(0, "answer access_token".to_string(), "elsewhere.test".to_string())], "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("run 0 SENT a token (answer access_token) to elsewhere.test, where its approval doesn't show what is answered to its secret going"));
+    assert!(verify::describe(&report, None).contains("run 0 SENT a token (answer access_token) to elsewhere.test, where the version's approval does not show what is answered to its secret going"));
 }
 
 /// A route that answers with a secret, or with what is computed from it, asks for it at deploy
@@ -11824,7 +11902,7 @@ route.post("/past", (req) => {
     let report = verify::check(&export, Some(&export.head), &BTreeMap::new());
     match &report.reruns[..] {
         [(0, verify::Rerun::Skipped(go)), (1, verify::Rerun::Matched)] => {
-            assert!(go.contains("which the server refuses"), "{go}");
+            assert_eq!(go, verify::SECRET_STORED);
         }
         other => panic!("{other:?}\n{}", verify::describe(&report, None)),
     }
@@ -12176,7 +12254,7 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
             }
             match (marked, rerun) {
                 (true, verify::Rerun::Matched) => {}
-                (false, verify::Rerun::Skipped(why)) if why.ends_with(verify::MARK_STANDS_FOR) || why.contains("inside a function applied to each item") => {}
+                (false, verify::Rerun::Skipped(why)) if why.ends_with(verify::ONLY_A_LONG_TEXT) || why.ends_with(verify::RECORD_DOESNT_SAY) || why == verify::WITHHELD_DEEP => {}
                 // A true or false that only steers stands in the record (S2 2i): run again.
                 (false, verify::Rerun::Matched) if *path == "ternary" => {}
                 // The bytes of a mark, read back, are the mark: the check computes the step the
@@ -12718,7 +12796,7 @@ fn runs_beside_each_other_numbered_the_other_way_round_follow() {
 
     // The same lines without their numbers, as a log written before them: run 2 broke.
     let (s, _) = swapped_states(&swapped(&|_, v| drop(v.as_object_mut().unwrap().remove("commit"))));
-    assert_eq!(s.breaks, vec![(2, "it began from a state the run before it (run 1) didn't leave, nor a run beside it".to_string())]);
+    assert_eq!(s.breaks, vec![(2, "the state its record says it began with is not the one the run before it (run 1) left, nor one a run beside it left".to_string())]);
 
     // Run 0 says it left another state: run 2 began after its commit, from a state it didn't
     // leave, whatever run beside it began from that state (R62).
@@ -12727,7 +12805,7 @@ fn runs_beside_each_other_numbered_the_other_way_round_follow() {
             v["state_after"] = serde_json::json!("00".repeat(32));
         }
     }));
-    assert_eq!(s.breaks, vec![(2, "it began after run 0's commit, from a state other than the one that run left".to_string())], "{text}");
+    assert_eq!(s.breaks, vec![(2, "its record says it began after run 0's commit, but the state it says it began with is not the one run 0 left".to_string())], "{text}");
     assert!(text.contains("run 2's state DOESN'T FOLLOW"), "{text}");
 }
 
@@ -12780,7 +12858,7 @@ fn a_run_after_a_commit_the_trimmed_log_lost_has_no_run_before_it() {
     y["prev"] = serde_json::Value::String(recorder::line_hash(&x));
     let y = serde_json::to_string(&y).unwrap();
     let report = verify::check(&verify::Export { head: recorder::line_hash(&y), ..trimmed(vec![x, y]) }, None, &BTreeMap::new());
-    assert_eq!(report.states.unwrap().breaks, vec![(3, "it began from a state the run before it (run 2) didn't leave, nor a run beside it".to_string())]);
+    assert_eq!(report.states.unwrap().breaks, vec![(3, "the state its record says it began with is not the one the run before it (run 2) left, nor one a run beside it left".to_string())]);
 }
 
 /// **Guards:** a write that fails is never taken as done (release audit R28). For each write a
@@ -12939,7 +13017,7 @@ route.post(
     assert_eq!(report.lost, vec![(1, 2)], "the runs whose lines failed: {said}");
     let (first, second) = (events_before as u64, events_before as u64 + 2);
     assert_eq!((&report.event_breaks, &report.event_gaps, &report.events_lost), (&vec![], &vec![], &vec![(first, first), (second, second)]), "{said}");
-    assert!(said.contains(&format!("event {first} isn't in the file: the server couldn't write it, and the event after says so")), "{said}");
+    assert!(said.contains(&format!("event {first} is not in the export: the server could not write it, and the event after says so")), "{said}");
     // Opened again as a server starting opens it: unbroken.
     let reopened = crate::events::Events::for_deployment(&state.deployments_path, &slug);
     assert!(reopened.breaks().is_empty() && reopened.refused().is_none(), "{:?}", reopened.breaks());
@@ -12982,9 +13060,9 @@ fn verify_tells_a_run_the_server_lost_from_one_removed() {
     let text = verify::describe(&report, None);
     assert!(report.ok(), "{text}");
     assert_eq!((report.runs, &report.breaks, &report.lost), (3, &vec![], &vec![(1, 1)]), "{text}");
-    assert!(text.contains("run 1 isn't in the file: the server couldn't write its line, and the line after says so"), "{text}");
+    assert!(text.contains("run 1 is not in the export: the server could not write its record, and the record after it says so"), "{text}");
     let s = report.states.unwrap();
-    let why = "where it began: a run between it and the run before it here, whose line the server couldn't write, may have left it";
+    let why = "where it began: a run since the run before it, whose record the server could not write, may have left the state it began with";
     assert_eq!((&s.breaks, s.unchecked.get(why)), (&vec![], Some(&vec![2])), "{text}");
 
     // The lines: run 0's, run 2's (saying run 1 was lost), run 3's. Each rewrite keeps run 0's line
@@ -13024,7 +13102,7 @@ fn verify_tells_a_run_the_server_lost_from_one_removed() {
         let text = verify::describe(&report, None);
         assert_eq!((&report.breaks, &report.gaps, &report.lost, report.ok()), (&breaks, &gaps, &lost, passes), "{what}:\n{text}");
         if !gaps.is_empty() {
-            assert!(text.contains("MISSING: not in the file, and no line says the server couldn't write"), "{what}:\n{text}");
+            assert!(text.contains("MISSING: no record says the server could not write"), "{what}:\n{text}");
         }
         let report = verify::check(&copy, Some(&witness), &BTreeMap::new());
         assert_eq!(report.ok(), witnessed, "{what}, with the witness's head:\n{}", verify::describe(&report, Some(&witness)));
@@ -13244,6 +13322,7 @@ fn changes_of(line: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
         ("lost_since", serde_json::json!(0)),
         ("state_after", serde_json::json!("00".repeat(32))),
         ("response_body", serde_json::json!("x")),
+        ("stopped", serde_json::json!([{ "limit": "max_steps", "round": 0 }])),
     ];
     for (k, value) in sometimes {
         if !fields.contains_key(k) {
@@ -13258,7 +13337,8 @@ fn changes_of(line: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
 /// **Guards:** no line of an honest export passes `holon verify` once one value of it is changed
 /// and the lines are chained again (each way `changes_of` knows: a leaf, an item, a field out, a
 /// field the server writes only sometimes put in), but in a field verify says it doesn't hold
-/// ([`verify::NOT_HELD`], said in checking-runs.md): verify ends FAILED. Nor does it pass saying
+/// ([`verify::NOT_HELD`], said in checking-runs.md), or its format ([`ANOTHER_FORMAT`]: another
+/// Holon's to check, said so, exit 3): verify ends FAILED. Nor does it pass saying
 /// it checked less of a run than it does of the honest line; and a change that makes it check
 /// less of a state (a commit's cell or number, which are `NOT_HELD`) ends 3, never 0, as the
 /// honest export, checking every state, ends 0. With the head a witness holds,
@@ -13520,6 +13600,7 @@ export const pay = action(async (order) => {
     // run not re-run, a call's answer changed, a piece's step left out (R70's stated limit).
     let mut per_flow: BTreeMap<String, [usize; 8]> = BTreeMap::new();
     let (mut unrun, mut answered, mut flips) = (0, 0, Vec::new());
+    let mut formats = 0;
     let mut pieces: Vec<String> = Vec::new();
     for slug in ["c", "seen", calls.as_str(), signed.as_str(), counted.as_str(), large.as_str(), sized.as_str(), cards.as_str(), reads.as_str(), echoed.as_str(), "payouts"] {
         let export: verify::Export = serde_json::from_value(body_json(route(&state, &req_as(&ada, "GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
@@ -13536,7 +13617,7 @@ export const pay = action(async (order) => {
                 assert_eq!(skipped(seq), signs, "{slug} run {seq}:\n{}", verify::describe(&honest, None));
                 assert!(!line.to_string().contains("cvc=737"), "{slug} run {seq} keeps the CVC: {line}");
             }
-            assert!(honest.ok() && honest.reruns.iter().any(|(_, r)| matches!(r, verify::Rerun::Skipped(why) if why.contains("never keeps, cvc"))), "{slug} as the server wrote it:\n{}", verify::describe(&honest, None));
+            assert!(honest.ok() && honest.reruns.iter().any(|(_, r)| matches!(r, verify::Rerun::Skipped(why) if why.contains("a text holding a value the flow never keeps (cvc),"))), "{slug} as the server wrote it:\n{}", verify::describe(&honest, None));
         } else if slug == counted {
             assert!(honest.ok() && !honest.reruns.is_empty() && honest.reruns.iter().all(|(s, _)| skipped(*s)), "{slug} as the server wrote it:\n{}", verify::describe(&honest, None));
         } else {
@@ -13551,7 +13632,7 @@ export const pay = action(async (order) => {
         if slug == reads {
             assert!(export.lines.iter().any(|l| l.contains("\"reads\":") && l.contains("\"claims\":")), "{slug}: its lines hold reads and claims");
         }
-        assert_eq!(said.contains("called out: what their calls were answered is the log's say-so"), called, "{slug}:\n{said}");
+        assert_eq!(said.contains("called out: the answers the calls got are the record's say-so"), called, "{slug}:\n{said}");
         if slug == sized {
             assert!(export.lines.iter().all(|l| !l.contains("\"withheld\":true")), "{slug}: a line withholds");
         }
@@ -13623,7 +13704,13 @@ export const pay = action(async (order) => {
                 if not_held(&at) {
                     continue;
                 }
-                // A run the honest line isn't run again for says so (`not re-run`, exit 3): a
+                // A line said to be in another format is another Holon's to check: said so, with
+                // which (exit 3), and held by the chain alone.
+                if ANOTHER_FORMAT.contains(&at.as_str()) && another_holons(&report, seq) {
+                    formats += 1;
+                    continue;
+                }
+                // A run the honest line isn't run again for says so (`Failed to check`, exit 3): a
                 // change in it passes as that, not as checked.
                 if skipped(seq) {
                     unrun += 1;
@@ -13739,7 +13826,7 @@ export const pay = action(async (order) => {
                 let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
                 let report = verify::check(&copy, None, &BTreeMap::new());
                 let said = verify::describe(&report, None);
-                assert!(report.ok() || said.contains("what was delivered to it"), "{what} fails, and not for its decisions:\n{said}");
+                assert!(report.ok() || said.contains("its record says the run received something at a wait that it could not have received there"), "{what} fails, and not for its decisions:\n{said}");
                 if report.ok() {
                     passed += 1;
                     leaks.push(format!("{slug}: {what}"));
@@ -13758,7 +13845,8 @@ export const pay = action(async (order) => {
     for (slug, [tried, passed, witnessed, checked, less, unrun, answered, piece]) in &per_flow {
         eprintln!("  {slug}: {tried} tried, {passed} pass without the head, {witnessed} with it; {checked} as checked, {less} saying less, {unrun} on a run not re-run, {answered} a call's answer, {piece} a piece's step left out");
     }
-    eprintln!("{unrun} pass on a run not re-run, {answered} change what a call was answered, {} a piece's step left out:\n{}", pieces.len(), pieces.join("\n"));
+    eprintln!("{unrun} pass on a run not re-run, {answered} change what a call was answered, {formats} its format, {} a piece's step left out:\n{}", pieces.len(), pieces.join("\n"));
+    assert!(formats > 0, "no line said to be in another format passed as another Holon's to check");
     // The stated limit stays where it is: no flow but the echoing one has a change of its kind.
     let spread: Vec<&String> = per_flow.iter().filter(|(slug, c)| **slug != echoed && c[7] > 0).map(|(slug, _)| slug).collect();
     assert!(spread.is_empty(), "a piece's step left out passes on a flow other than the echoing one: {spread:?}");
@@ -13774,6 +13862,139 @@ export const pay = action(async (order) => {
     assert!(less_state.iter().any(|at| at.contains(": commit/")), "a commit's cell or number changed checks less of a state: {less_state:?}");
     let _ = std::fs::remove_dir_all(&files);
     let _ = std::fs::remove_dir_all(&papers);
+}
+
+/// **Guards:** a run a limit stopped reads as one, and a line that says other than it does reads
+/// as forged. Its line says where it stopped (`stopped`), and `holon verify`, made to stop it
+/// there, reads it as matched; that line, one value of it changed (each way `changes_of` knows) or
+/// two neighbouring steps swapped, the lines chained again, passes only where the change is in a
+/// field verify doesn't hold (`verify::NOT_HELD`) or names another format ([`ANOTHER_FORMAT`]:
+/// another Holon's to check, said so). Every other change reads as forged, its place taken out
+/// included (`stopped` removed or emptied): run again, the run gets further than its line says,
+/// and its line names no place a limit stopped it (`verify::SAYS_NO_PLACE`; owner 2026-12-27,
+/// "Yes, in stage 3"). The run is one whose `js()` calls burn the round's fuel: the first answers,
+/// the second runs out, and the round goes on without its value, so the `reduce` past it fails on
+/// the list it left missing and the run again takes steps between the entry's.
+///
+/// **Why:** a line from before kept no place, and verify read one with its place taken out as
+/// saying less than the run again does (exit 3): what it answered, the state it left, its error,
+/// a `parked` put in and a step past the stop named as a later one could then be anything and
+/// still pass. Here, apart from `no_line_changed_and_chained_again_passes_as_checked` (which has
+/// no run a limit stopped), since a check of this run calls the script engine again (about 0.4 s
+/// in a debug build): inside that sweep, it would add about 9 minutes; here, beside it, without the
+/// witnessed head (which that sweep holds on every other flow), about 5.
+///
+/// **If it fails:** "honest" means a stopped run's entry no longer reads as matched (verify.rs
+/// `rerun` with `run_rounds_stopping`); "its place taken out" that its line without `stopped` no
+/// longer reads as forged, said so (verify's arm for a failed run that names no place); "passes"
+/// names a change of its line that verify no longer holds it to.
+#[test]
+#[ignore = "heavy: about 10 minutes, run by .github/workflows/heavy.yml (CLAUDE.md, Heavy tests)"]
+fn a_stopped_runs_line_changed_reads_as_forged() {
+    let state = test_state();
+    // Each call is about 11M (four answer within 50M, five don't): one within 15M, two past it.
+    *state.policy.write().unwrap() = Arc::new(Policy::parse("[limits]\nmax_fuel = 15000000").unwrap());
+    let text = "import { flow, js, range, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"stopped\", { deployment: { port: 8313 } })\n\nconst double = js(function twice(n) {\n  return n * 2\n}, { fuel: \"20M\" })\n\nroute.get(\"/ok\", () => \"ok\")\n\nroute.post(\"/twice\", (req) => {\n  const doubled = range(req.json.n).map(double)\n  const sum = doubled.reduce((acc, x) => acc + x, 0)\n  state.total = sum\n  return `total ${sum}`\n})\n";
+    let plan = holon_author::agent::plan(text).unwrap_or_else(|e| panic!("{e}"));
+    for u in &plan.units {
+        assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
+    }
+    let mut body = serde_json::json!({ "acknowledge": ["NetworkIngress", "StateWrite(\"total\")", "Limit(module_fuel=20000000)", "Limit(module_memory=16777216)"] });
+    if let Some(requirements) = &plan.requirements {
+        body["requirements"] = requirements.clone();
+    }
+    let deployed = deploy_json(&state, "stopped", parse_hash(&plan.unit).unwrap(), body);
+    let code = deployed.status_code;
+    assert_eq!(code, 200, "{}", body_json(deployed));
+    // A run that calls nothing, so the stopped one isn't the export's first, then the stopped one.
+    assert_eq!(data_call(&state, "stopped", "GET", "/ok", "").0, 200);
+    let (status, said, _) = data_call(&state, "stopped", "POST", "/twice", "{\"n\":2}");
+    assert_eq!(status, 500, "{said}");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/stopped/export", vec![])))).unwrap();
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(values.len(), 2);
+    let line = &values[1];
+    let seq = line["seq"].as_u64().unwrap();
+    assert!(line["error"].as_str().is_some_and(|e| e.starts_with(holon_host::STEP_BUDGET) && e.contains("max_fuel")), "{}", line["error"]);
+    assert!(line["stopped"].as_array().is_some_and(|s| !s.is_empty()), "its line says where it stopped: {}", line["stopped"]);
+    // The lines, the second one `changed`, chained again.
+    let export_of = |changed: &serde_json::Value| {
+        let mut lines: Vec<String> = Vec::new();
+        for (j, v) in values.iter().enumerate() {
+            let mut v = if j == 1 { changed.clone() } else { v.clone() };
+            if let Some(before) = lines.last() {
+                v["prev"] = recorder::line_hash(before).into();
+            }
+            lines.push(serde_json::to_string(&v).unwrap());
+        }
+        let head = recorder::line_hash(lines.last().unwrap());
+        verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() }
+    };
+    let honest = verify::check(&export, None, &BTreeMap::new());
+    assert!(honest.ok() && honest.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "honest: {}", verify::describe(&honest, None));
+    // Its place taken out, as a line from before kept none: forged, said so.
+    let mut placeless = line.clone();
+    placeless.as_object_mut().unwrap().remove("stopped");
+    let report = verify::check(&export_of(&placeless), None, &BTreeMap::new());
+    let no_place = report.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Differs(why) if why.contains(verify::SAYS_NO_PLACE)));
+    assert!(!report.ok() && no_place, "its place taken out: {}", verify::describe(&report, None));
+    // Where it stopped: the first step that gave nothing, the call that ran out. Past it, steps
+    // that gave something: the round went on.
+    let steps = line["timeline"].as_array().unwrap();
+    let nothing = |s: &serde_json::Value| s["outputs"].as_array().is_none_or(|o| o.iter().all(serde_json::Value::is_null));
+    let stop = steps.iter().position(nothing).expect("a step that gave nothing");
+    assert!(stop > 0 && steps[stop + 1..].iter().any(|s| !nothing(s)), "the round went on past the stop at step {stop}");
+
+    let not_held = |at: &str| {
+        verify::NOT_HELD.iter().any(|(f, _)| {
+            let (at, f): (Vec<&str>, Vec<&str>) = (at.split('/').collect(), f.split('/').collect());
+            f.len() <= at.len() && f.iter().zip(&at).all(|(f, a)| f == a || *f == "*")
+        })
+    };
+    let read = |v: &serde_json::Value| crate::wire::read_json::<recorder::LogEntry>(serde_json::to_string(v).unwrap().as_bytes()).ok().map(|e| serde_json::to_value(e).unwrap());
+    let said = read(line);
+    let mut changes = changes_of(line);
+    for k in 0..steps.len() - 1 {
+        let mut swapped = line.clone();
+        swapped["timeline"].as_array_mut().unwrap().swap(k, k + 1);
+        changes.push((format!("swap {k} {}", k + 1), swapped));
+    }
+    let (mut tried, mut swaps, mut passing, mut wrong) = (0, 0, BTreeMap::<&str, usize>::new(), Vec::new());
+    for (at, changed) in changes {
+        if said.is_some() && read(&changed) == said {
+            continue;
+        }
+        tried += 1;
+        swaps += usize::from(at.starts_with("swap "));
+        let report = verify::check(&export_of(&changed), None, &BTreeMap::new());
+        if !report.ok() {
+            continue;
+        }
+        let kind = if not_held(&at) {
+            "a field verify doesn't hold"
+        } else if ANOTHER_FORMAT.contains(&at.as_str()) && another_holons(&report, seq) {
+            "its format, another Holon's to check"
+        } else {
+            wrong.push(format!("{at}: passes: {:?}", report.reruns));
+            continue;
+        };
+        *passing.entry(kind).or_default() += 1;
+    }
+    eprintln!("{tried} changes of a stopped run's line tried ({swaps} swaps), the stop at step {stop} of {}; passing: {passing:?}", steps.len());
+    assert!(wrong.is_empty(), "{} changes of a stopped run's line pass:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(swaps >= steps.len() - 1 - stop, "too few swaps: {swaps}");
+    assert!(passing.contains_key("its format, another Holon's to check"), "its format changed doesn't read as another Holon's to check: {passing:?}");
+}
+
+/// The changes of a line's format (`recorder::RECORD_FORMAT`, as `tests::changes_of` names them):
+/// its line then reads as another Holon's to check, said so with which (exit 3), never as checked.
+/// Held by the chain alone, and so by a witness's head, as [`verify::NOT_HELD`]'s fields are: the
+/// shape a line is written in is its say-so (`tests::kept_records`).
+const ANOTHER_FORMAT: &[&str] = &["format", "format/out"];
+
+/// Whether `report` says of run `seq` that its line is another Holon's to check.
+fn another_holons(report: &verify::Report, seq: u64) -> bool {
+    report.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Skipped(why) if why.contains(verify::THIS_HOLON_CHECKS)))
 }
 
 /// `v` with every value in it that is `from` (a whole JSON value: a string, a record's field as
@@ -13792,10 +14013,11 @@ fn rewritten(v: &serde_json::Value, from: &serde_json::Value, to: &serde_json::V
 
 /// **Guards:** what `holon verify` makes of each kind of run an entry can say it was, and the exit
 /// that follows. A run that failed is run again: what it computed is checked, and what its writes
-/// made of its state (none, if its error says they were refused). Run again, it may get further
-/// than a limit let it, so its entry may say less than the run again does, never other: its run
-/// id, each output it keeps as computed, what it did and sent the start of what it does again, and
-/// the status it answered that or a failure's; one that says other differs. One that panicked
+/// made of its state (none, if its error says they were refused). One a limit stopped says where
+/// (`stopped`), one whose writes and sends the server dropped past a limit says which (`dropped`),
+/// and one that found a key it claimed busy says so in its error: each is run again to there and
+/// held to all it says. One that says none of those and, run again, gets further than its entry
+/// says differs, whatever else it says (owner 2026-12-27, "Yes, in stage 3"). One that crashed
 /// isn't run again, and the export checks only so far: exit 3, and its entry must say it did
 /// nothing. A request no route took, and a run turned away before it began, ran nothing: their
 /// entries must say they did nothing, and a run said turned away is no run the state follows from.
@@ -13899,8 +14121,10 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
         object.remove("commit");
     };
     let state_left = |i: usize| values[i]["state_after"].clone();
-    // As the server writes a run that failed past a limit: its outputs absent, nothing performed,
-    // its state as it began.
+    // As the server writes a run that failed at a claim another run held: its outputs absent,
+    // nothing performed, its state as it began. This flow calls nothing, so it never claims: run
+    // again, it finishes (`verify::busy_at`; a_busy_runs_line_reads_as_checked_and_changed_as_forged
+    // holds a run that did fail so).
     let stopped = |v: &mut serde_json::Value| {
         failed(v, "busy: count is held by another run".into());
         let outputs = v["outputs"].as_array().unwrap().iter().map(|_| serde_json::Value::Null).collect();
@@ -13922,12 +14146,18 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
             v["state_after"] = state_left(1);
         })), vec![m, m, m], 0),
         ("the same, its line naming the state its writes make", on(2, Box::new(|v| failed(v, refused.clone()))), vec![m, m, m], 1),
-        ("the last panicked, its line saying it did nothing", on(2, Box::new(|v| {
+        ("the last crashed, its line saying it did nothing", on(2, Box::new(|v| {
+            failed(v, format!("{}a fault in Holon", firing::CRASHED));
+            emptied(v);
+        })), vec![m, m, s], 3),
+        ("the same, its line saying what it did", on(2, Box::new(|v| failed(v, format!("{}a fault in Holon", firing::CRASHED)))), vec![m, m, d], 1),
+        // A crash recorded before records said "it crashed" (the owner's answer 2) reads as one.
+        ("the last crashed, its record from before saying it panicked and did nothing", on(2, Box::new(|v| {
             failed(v, format!("{}a fault in Holon", firing::PANICKED));
             emptied(v);
         })), vec![m, m, s], 3),
-        ("the same, its line saying what it did", on(2, Box::new(|v| failed(v, format!("{}a fault in Holon", firing::PANICKED)))), vec![m, m, d], 1),
-        ("the last failed on a claim it waited for past claim_wait: it ran, and isn't run again", on(2, Box::new(|v| stopped(v))), vec![m, m, s], 3),
+        ("the same, its record from before saying what it did", on(2, Box::new(|v| failed(v, format!("{}a fault in Holon", firing::PANICKED)))), vec![m, m, d], 1),
+        ("the last said to have failed at a claim it makes none of: run again, it finishes", on(2, Box::new(|v| stopped(v))), vec![m, m, d], 1),
         // What it says is less than what it does run again, but other.
         ("the same, its line keeping an output it didn't compute", on(2, Box::new(|v| {
             stopped(v);
@@ -13979,7 +14209,8 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
         assert_eq!(data_call(&state, "echo", "GET", &format!("/n?n={i}"), "").0, 200);
     }
     let (export, values) = exported(&state, "echo");
-    // As the server writes a request past its budget: nothing computed, answered 500.
+    // A request said to be past its budget, nothing computed, as a line that names no place it
+    // stopped (`stopped`) says it: one the server never writes. Run again, it finishes.
     let over = |v: &mut serde_json::Value, status: u16| {
         failed(v, "the run took longer than 30s".into());
         v["outputs"] = serde_json::json!([null]);
@@ -13987,8 +14218,8 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
     };
     let rows: Vec<Row> = vec![
         ("as the server wrote it", on(0, Box::new(|_| {})), vec![m, m, m], 0),
-        ("the last past its budget, answering a failure's status", on(2, Box::new(|v| over(v, 500))), vec![m, m, s], 3),
-        ("the same, answering what it computes", on(2, Box::new(|v| over(v, 200))), vec![m, m, s], 3),
+        ("the last past its budget, naming no place, answering a failure's status", on(2, Box::new(|v| over(v, 500))), vec![m, m, d], 1),
+        ("the same, answering what it computes", on(2, Box::new(|v| over(v, 200))), vec![m, m, d], 1),
         ("the same, answering another status", on(2, Box::new(|v| over(v, 404))), vec![m, m, d], 1),
     ];
     judge(&export, &values, rows);
@@ -13996,15 +14227,18 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
 
 /// Guards: a round that takes more steps than its grant's `max_steps` fails, answers 500 and
 /// performs nothing; a flow that asks for more steps (`limits: { max_steps }`) waits for a person
-/// to approve them and then gets them; and `holon verify` reads the failed run as not run again
-/// to its end (exit 3), the runs either side of it as matched.
+/// to approve them and then gets them; and the failed run's record says where its steps ran out
+/// (`stopped`), so `holon verify`, made to stop it there, reads it as matched as it does the runs
+/// either side of it (exit 0).
 /// Why: without the budget one request (`range(10000).map(.. range(10000) ..)`) holds a worker
 /// for as long as it computes, and enough of them stall the server. The budget is the server's
-/// only bound on a round's work, and verify must not read a run it stopped as one forged.
+/// only bound on a round's work, and a run it stopped checks as one that finished does, whatever
+/// Holon reads its record (owner 2026-12-26).
 /// If it fails: on the 200, the step check (`Asking::step` in rounds.rs, `told`/`at_item` in
 /// eval.rs) isn't counting or isn't read after the round; on the write, the failure comes after
-/// the effects; on the verdict, verify's limits (verify.rs `rerun`) aren't the ceiling's steps,
-/// or a StepBudget line isn't one that says less.
+/// the effects; on the verdict, the run's record doesn't say where its steps ran out
+/// (`LogEntry::stopped`, `Asking::here` in rounds.rs), or verify doesn't make it stop there
+/// (`run_rounds_stopping`).
 #[test]
 fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let state = test_state();
@@ -14044,6 +14278,10 @@ fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let error = entries.last().unwrap()["error"].as_str().unwrap_or_default().to_string();
     assert!(error.starts_with(holon_host::STEP_BUDGET) && error.contains("5000"), "{error}");
     assert_eq!(entries.last().unwrap()["performed"], serde_json::json!([]), "{error}");
+    // Where: the one stop its error names, with its number.
+    let stopped = &entries.last().unwrap()["stopped"];
+    assert!(stopped.as_array().is_some_and(|s| s.iter().filter(|s| s.get("max").is_some()).count() == 1), "{stopped}");
+    assert!(stopped.as_array().unwrap().iter().any(|s| s["limit"] == "max_steps" && s["max"] == 5000), "{stopped}");
 
     // A flow that asks for more steps waits for them to be approved, then has them.
     let more = text(", limits: { max_steps: 100000 }");
@@ -14056,7 +14294,7 @@ fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     assert_eq!(loop_of(100).0, 200);
     assert_eq!(total(), serde_json::json!(24502500.0));
 
-    // Verify runs each run again: the stopped one is skipped, not called forged.
+    // Verify runs each run again: the stopped one to where its record says it stopped.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/steps/export", vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let text = verify::describe(&report, None);
@@ -14070,25 +14308,26 @@ fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
             verify::Rerun::NothingRan(_) => "nothing ran",
         })
         .collect();
-    assert_eq!(came, ["matched", "skipped", "matched"], "{text}");
+    assert_eq!(came, ["matched", "matched", "matched"], "{text}");
     let file = unique_temp_path("steps-export");
     std::fs::write(&file, serde_json::to_vec(&export).unwrap()).unwrap();
-    assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{text}");
+    assert_eq!(verify::run(std::slice::from_ref(&file)), 0, "{text}");
     let _ = std::fs::remove_file(&file);
 }
 
 /// Guards: a round whose `js()` calls burn more than its grant's `max_fuel` in all fails,
 /// answers 500 and performs nothing, though each call is within its own fuel; a flow that asks
-/// for more (`limits: { max_fuel }`) waits for a person to approve it and then has it; and
-/// `holon verify` reads the failed run as not run again to its end (exit 3), the runs either side
-/// of it as matched.
+/// for more (`limits: { max_fuel }`) waits for a person to approve it and then has it; and the
+/// failed run's record says at which call its fuel ran out (`stopped`), so `holon verify`, made to
+/// stop it there, reads it as matched as it does the runs either side of it (exit 0).
 /// Why: a call's fuel bounds one call, and a `js()` function mapped over a request's items is as
 /// many calls as items: without the round's pool, one request computes for as long as it has
-/// items. The pool is what bounds it, and verify must not read a run it stopped as one forged.
+/// items. The pool is what bounds it, and a run it stopped checks as one that finished does.
 /// If it fails: on the 200, the round's fuel (`Asking::take_fuel` in rounds.rs,
 /// `run_module_outputs` in eval.rs) isn't charged or isn't read after the round, or the policy's
 /// `max_fuel` isn't the permit's; on the write, the failure comes after the effects; on the
-/// verdict, verify's limits (verify.rs `rerun_limits`) aren't the ceiling's fuel.
+/// verdict, the record doesn't say at which call the fuel ran out (`js_calls`), or verify doesn't
+/// make it run out there (`Asking::make_stops`).
 #[test]
 fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let state = test_state();
@@ -14128,6 +14367,10 @@ fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let error = entries.last().unwrap()["error"].as_str().unwrap_or_default().to_string();
     assert!(error.starts_with(holon_host::STEP_BUDGET) && error.contains("50000000") && error.contains("max_fuel"), "{error}");
     assert_eq!(entries.last().unwrap()["performed"], serde_json::json!([]), "{error}");
+    // Where: the one stop its error names, with its number.
+    let stopped = &entries.last().unwrap()["stopped"];
+    assert!(stopped.as_array().is_some_and(|s| s.iter().filter(|s| s.get("max").is_some()).count() == 1), "{stopped}");
+    assert!(stopped.as_array().unwrap().iter().any(|s| s["limit"] == "max_fuel" && s["max"] == 50000000), "{stopped}");
 
     // A flow that asks for more fuel waits for it to be approved, then has it.
     let more = text(", limits: { max_fuel: 300000000 }");
@@ -14140,8 +14383,7 @@ fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     assert_eq!(twice(10).0, 200);
     assert_eq!(total(), serde_json::json!(90.0));
 
-    // Verify runs each run again with the ceiling's fuel: the stopped one is skipped, not called
-    // forged.
+    // Verify runs each run again: the stopped one to the call its record says its fuel ran out at.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/fuel/export", vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let text = verify::describe(&report, None);
@@ -14155,30 +14397,30 @@ fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
             verify::Rerun::NothingRan(_) => "nothing ran",
         })
         .collect();
-    assert_eq!(came, ["matched", "skipped", "matched"], "{text}");
+    assert_eq!(came, ["matched", "matched", "matched"], "{text}");
     let file = unique_temp_path("fuel-export");
     std::fs::write(&file, serde_json::to_vec(&export).unwrap()).unwrap();
-    assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{text}");
+    assert_eq!(verify::run(std::slice::from_ref(&file)), 0, "{text}");
     let _ = std::fs::remove_file(&file);
 }
 
 /// Guards: a round that comes to hold more than its grant's `max_memory` fails, answers 500 and
 /// performs nothing, whatever it holds when it finishes: a request copying its body into each of
 /// many items does, the same with a few items is answered and written; a flow that asks for more
-/// (`limits: { max_memory }`) waits for a person to approve it and then has it; and `holon verify`
-/// reads the failed run as not run again to its end (exit 3), the runs either side of it as
-/// matched. What a `js()` call holds and what the engine keeps of it don't count as the run's:
+/// (`limits: { max_memory }`) waits for a person to approve it and then has it; and the failed
+/// run's record says where its memory ran out (`stopped`), so `holon verify`, made to stop it
+/// there, reads it as matched as it does the runs either side of it (exit 0). What a `js()` call holds and what the engine keeps of it don't count as the run's:
 /// two of its answers are within the grant, its module compiled in that run.
 /// Why: steps and fuel bound what a round computes, not what it keeps: a request that makes a
 /// copy of a body for each of ten thousand items holds gigabytes within its steps, and the
 /// process aborts, every deployment with it. What a round holds isn't counted alike on every
-/// build, so verify must read a run stopped for it as one it can't take to its end, not forged.
+/// build, so verify counts none of it: it stops the run where its record says it stopped.
 /// The process keeps a compiled module for every run after, and a call's own memory is its
 /// `module_memory`; counted as a run's, a first call fails a run well within its grant.
 /// If it fails: on the 200, the round's memory (`Asking`'s budget in rounds.rs, `with_memory`)
 /// isn't held to the permit's `max_memory`, isn't read after the round, or the policy's isn't the
-/// permit's; on the write, the failure comes after the effects; on the verdict, verify's limits
-/// (verify.rs `rerun_limits`) aren't the ceiling's memory; on the answers, `run_metered`
+/// permit's; on the write, the failure comes after the effects; on the verdict, the record doesn't
+/// say where the memory ran out, or verify doesn't stop it there (`holon_core::memory::stop`); on the answers, `run_metered`
 /// (holon-module) counts what the call holds or the engine keeps.
 #[test]
 fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() {
@@ -14220,6 +14462,10 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
     let error = entries.last().unwrap()["error"].as_str().unwrap_or_default().to_string();
     assert!(error.starts_with(holon_host::STEP_BUDGET) && error.contains("4194304") && error.contains("max_memory"), "{error}");
     assert_eq!(entries.last().unwrap()["performed"], serde_json::json!([]), "{error}");
+    // Where: the one stop its error names, with its number.
+    let stopped = &entries.last().unwrap()["stopped"];
+    assert!(stopped.as_array().is_some_and(|s| s.iter().filter(|s| s.get("max").is_some()).count() == 1), "{stopped}");
+    assert!(stopped.as_array().unwrap().iter().any(|s| s["limit"] == "max_memory" && s["max"] == 4194304), "{stopped}");
     // Two of a js() function's answers, 64 KiB each, within it, though its module is compiled
     // in this run.
     let (status, _, _) = data_call(&state, "memory", "POST", "/answers", "{\"n\":2}");
@@ -14236,8 +14482,7 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
     assert_eq!(copies(100).0, 200);
     assert_eq!(count(), serde_json::json!(100.0));
 
-    // Verify runs each run again with the ceiling's memory: the stopped one is skipped, not called
-    // forged.
+    // Verify runs each run again: the stopped one to where its record says its memory ran out.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/memory/export", vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let text = verify::describe(&report, None);
@@ -14251,11 +14496,168 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
             verify::Rerun::NothingRan(_) => "nothing ran",
         })
         .collect();
-    assert_eq!(came, ["matched", "skipped", "matched", "matched"], "{text}");
+    assert_eq!(came, ["matched", "matched", "matched", "matched"], "{text}");
     let file = unique_temp_path("memory-export");
     std::fs::write(&file, serde_json::to_vec(&export).unwrap()).unwrap();
-    assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{text}");
+    assert_eq!(verify::run(std::slice::from_ref(&file)), 0, "{text}");
     let _ = std::fs::remove_file(&file);
+}
+
+/// Guards: a run stopped at one of its limits tells whoever ran it which, in its record's words,
+/// for each limit: a round's steps, fuel and memory, its time and its outbound requests. A route's
+/// caller is answered 500 `{"error": <the record's error>}`, and so are a person running an action
+/// and a WebSocket's open; nothing it would write is written. Each record says where its limit ran
+/// out, and `holon verify`, made to stop each run there, reads every one as matched: each limit's,
+/// the action's and the WebSocket's open.
+/// Why: owner 2026-12-24 ("Yes, record's words", stage 3 step 7a). Told only "the handler produced
+/// no response", a caller can't tell a run its deployment stopped from a handler that answers
+/// nothing, and the words are the limit and the number the deployment set, never a value the run
+/// computed. And a run a limit stopped checks as one that finished does, whichever Holon reads it
+/// (owner 2026-12-26, "Yes, in stage 3"): its time and its requests too, which a check counts
+/// none of.
+/// If it fails: `RunError::is_limit` (rounds.rs) misses a limit, `FiredRun::limit` isn't kept where
+/// the run's error is the limit's (firing.rs), or a path that answers (listeners.rs, deploy.rs's
+/// action run, websockets.rs) doesn't answer `FiredRun::limit_said`; on the check, the record
+/// doesn't say where (`FiredRun::stops`), verify doesn't stop it there (`run_rounds_stopping`), or
+/// doesn't hold its answer as the server answers it (verify.rs `answered_stopped`).
+#[test]
+fn a_run_stopped_at_a_limit_tells_its_caller_which() {
+    let mut state = test_state();
+    state.listeners = Some(Mutex::new(BTreeMap::new()));
+    *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true\n").unwrap());
+    // A far side that answers every request, so a run's first request comes back and it asks for
+    // the next.
+    let far = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = far.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for mut s in far.incoming().flatten() {
+            let _ = s.read(&mut [0u8; 2048]);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+        }
+    });
+    const TEXT: &str = r#"import { action, flow, js, range, route } from "holon"
+import api from "host:http://AT"
+import seen from "collection:seen"
+
+flow("SLUG", { deployment: { port: PORT } })
+
+const double = js(function twice(n) {
+  return n * 2
+}, { fuel: "20M" })
+
+route.post("/loop", (req) => {
+  const n = req.json.n
+  const total = range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)
+  seen["loop"] = { total }
+  return `total ${total}`
+})
+
+route.post("/twice", (req) => {
+  const doubled = range(req.json.n).map(double)
+  return `total ${doubled.reduce((acc, x) => acc + x, 0)}`
+})
+
+route.post("/copies", (req) => {
+  const body = { text: req.json.text }
+  const copies = range(req.json.n).map((i) => body.text + i)
+  return `count ${copies.length}`
+})
+
+route.post("/two", async (req) => {
+  const a = await api.get("/a")
+  const b = await api.get("/b")
+  return `${a.status} ${b.status}`
+})
+
+route.websocket("/w", {
+  open: () => {
+    const n = 100
+    return `total ${range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)}`
+  },
+})
+
+export const total = action((input) => {
+  const n = input.n
+  return range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)
+})
+"#;
+    use holon_host::RunError;
+    let copies = format!("{{\"n\":100,\"text\":\"{}\"}}", "x".repeat(64 << 10));
+    // (its limit, lowered to, the route past it, what it sends, the record's words)
+    let rows: [(&str, u64, &str, String, String); 5] = [
+        ("max_steps", 5000, "/loop", "{\"n\":100}".into(), RunError::StepBudget { max: 5000 }.message()),
+        ("max_fuel", 50_000_000, "/twice", "{\"n\":20}".into(), RunError::FuelBudget { max: 50_000_000 }.message()),
+        ("max_memory", 4_194_304, "/copies", copies, RunError::MemoryBudget { max: 4_194_304 }.message()),
+        ("run_budget_ms", 200, "/loop", "{\"n\":1500}".into(), RunError::TimeBudget { budget: Duration::from_millis(200) }.message()),
+        // Its first request answered, it asks for a second: past the one it may send, not sent.
+        ("max_requests", 1, "/two", "{}".into(), RunError::RequestBudget { max: 1 }.message()),
+    ];
+    let error_of = |body: &str| serde_json::from_str::<serde_json::Value>(body).ok().and_then(|b| b["error"].as_str().map(str::to_string));
+    let mut steps_port = 0;
+    for (limit, lowered, path, body, words) in &rows {
+        let slug = format!("limits-{}", limit.replace('_', "-"));
+        let port = free_port();
+        if *limit == "max_steps" {
+            steps_port = port;
+        }
+        deploy_text(&state, &TEXT.replace("SLUG", &slug).replace("PORT", &port.to_string()).replace("AT", &at), &at);
+        let mut lower = serde_json::Map::new();
+        lower.insert(limit.to_string(), serde_json::json!(lowered));
+        let changed = change_grant(&state, &slug, serde_json::json!({ "lower": lower }));
+        let code = changed.status_code;
+        assert_eq!(code, 200, "{limit}: {}", body_json(changed));
+        // Within it: answered as the handler says.
+        if *path == "/loop" {
+            let (status, answered, _) = data_call(&state, &slug, "POST", "/loop", "{\"n\":3}");
+            assert_eq!(status, 200, "{limit}: within it: {answered}");
+        }
+        let (status, answered, _) = data_call(&state, &slug, "POST", path, body);
+        let entry = log_entries(&state, &slug).last().cloned().unwrap();
+        assert_eq!(entry["error"].as_str(), Some(words.as_str()), "{limit}: the record says the limit: {status} {answered} {}", entry["rounds"]);
+        assert_eq!((status, error_of(&answered)), (500, Some(words.clone())), "{limit}: the caller is told the record's words: {answered}");
+        assert_eq!(entry["performed"], serde_json::json!([]), "{limit}: a run past its limit wrote");
+    }
+
+    // Past its steps, a person running an action is told which, and a WebSocket's open too.
+    let words = RunError::StepBudget { max: 5000 }.message();
+    let ran = run_action_named(&state, "limits-max-steps", "total", serde_json::json!({ "n": 100 }));
+    let code = ran.status_code;
+    let reply = body_json(ran);
+    assert_eq!((code, reply["error"].as_str()), (500, Some(words.as_str())), "the action: {reply}");
+    sync_listeners(&state);
+    let port = steps_port;
+    let opened: Result<String, String> = {
+        use tungstenite::client::IntoClientRequest;
+        let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(EVENTUALLY)).unwrap();
+        match tungstenite::client(format!("ws://127.0.0.1:{port}/w").into_client_request().unwrap(), stream) {
+            Ok((mut ws, _)) => Ok(format!("opened: {:?}", ws.read())),
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+                Err(format!("{} {}", response.status().as_u16(), String::from_utf8_lossy(response.body().as_deref().unwrap_or_default())))
+            }
+            Err(e) => Err(format!("handshake: {e}")),
+        }
+    };
+    let told = format!("500 {}", String::from_utf8(data::DataResponse::json_error(500, &words).body).unwrap());
+    assert_eq!(opened, Err(told), "the WebSocket's open");
+
+    // Each run's record says where it stopped, and verify, made to stop it there, matches it.
+    for (limit, ..) in &rows {
+        let slug = format!("limits-{}", limit.replace('_', "-"));
+        let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+        let kinds: Vec<(String, bool)> = export
+            .lines
+            .iter()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .map(|v| (v["kind"].as_str().unwrap_or_default().to_string(), v["stopped"].as_array().is_some_and(|s| !s.is_empty())))
+            .collect();
+        let stopped: Vec<&str> = kinds.iter().filter(|(_, s)| *s).map(|(k, _)| k.as_str()).collect();
+        let want: &[&str] = if *limit == "max_steps" { &["request", "trigger", "websocket"] } else { &["request"] };
+        assert_eq!(stopped, want, "{limit}: the runs that say where they stopped: {kinds:?}");
+        let report = verify::check(&export, None, &BTreeMap::new());
+        assert!(report.ok() && report.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "{limit}: {}", verify::describe(&report, None));
+    }
 }
 
 /// Guards: a replay holds each round to the steps and the fuel the deployment is granted, for
@@ -14318,7 +14720,7 @@ fn a_replay_computes_no_more_in_a_round_than_the_deployment_is_granted() {
     for (limit, label, granted) in rows {
         let (outcome, why) = &held[label];
         assert_eq!(outcome, "differs", "{limit}: {why}");
-        assert!(why.starts_with("it doesn't finish within what the deployment is granted: the run took more than ") && why.contains(granted) && why.contains(limit), "{limit}: {why}");
+        assert!(why.starts_with("the new version does not finish within what the deployment is granted: the run took more than ") && why.contains(granted) && why.contains(limit), "{limit}: {why}");
         assert_eq!(own[label].0, "same", "{limit}: its own version, within its grant: {:?}", own[label]);
     }
 
@@ -14331,7 +14733,7 @@ fn a_replay_computes_no_more_in_a_round_than_the_deployment_is_granted() {
     assert_eq!(code, 200, "{}", body_json(r));
     let held = replay(&heavier);
     for (limit, label, _) in rows {
-        assert_eq!(held[label], ("differs".to_string(), "its answer".to_string()), "{limit}: granted more, it finishes");
+        assert_eq!(held[label], ("differs".to_string(), "the answer the new version gives is not the answer the run gave".to_string()), "{limit}: granted more, it finishes");
     }
 }
 
@@ -14408,6 +14810,115 @@ fn busy_after_claim_wait() {
     let entries = log_entries(&state, &slug);
     let busy = entries.iter().find(|e| e["status"] == 503).unwrap();
     assert!(busy["error"].as_str().unwrap().contains("seen[k6]"), "{busy}");
+}
+
+/// **Guards:** a run that failed at a claim whose key another run held past `claim_wait` reads as
+/// checked, and as nothing else. Run again, the claim before its call finds the key held and the
+/// run fails there, as the server's did (`verify::busy_at`): its line is held to all it says, its
+/// error the claim's words and its answer the 503 its caller got. Its line, one value of it changed
+/// (each way `changes_of` knows), the lines chained again, passes only where the change is in a
+/// field verify doesn't hold (`verify::NOT_HELD`) or names another format ([`ANOTHER_FORMAT`]).
+///
+/// **Why:** run again, such a run claimed nothing, went further and read as saying less (exit 3),
+/// whatever its line said of where it stopped: a line with no place could not be told from one
+/// whose run the server dropped or stopped.
+///
+/// **If it fails:** "honest" means the busy run no longer reads as matched (`Logged::claim`,
+/// `busy_at`, `answered_failed`); a change named "passes" is one verify takes from the line on
+/// its say-so.
+#[test]
+fn a_busy_runs_line_reads_as_checked_and_changed_as_forged() {
+    let (host, _hits, gate) = gated_counting_server();
+    let state = claims_state("[limits]\nclaim_wait_ms = 50");
+    let slug = deploy_text(&state, &idem_text(&host), &host);
+    let (a, b) = second_while_first_is_out(&gate, || data_call(&state, &slug, "POST", "/go/k6", ""), || data_call(&state, &slug, "POST", "/go/k6", ""));
+    assert_eq!((a.0, b.0), (200, 503), "{a:?} {b:?}");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let honest = verify::check(&export, None, &BTreeMap::new());
+    assert!(honest.ok() && honest.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "honest: {}", verify::describe(&honest, None));
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let at = values.iter().position(|v| v["status"] == 503).expect("the busy run's line");
+    assert!(values[at]["error"].as_str().is_some_and(|e| e.starts_with("busy: ")), "{}", values[at]);
+    let not_held = |at: &str| {
+        verify::NOT_HELD.iter().any(|(f, _)| {
+            let (at, f): (Vec<&str>, Vec<&str>) = (at.split('/').collect(), f.split('/').collect());
+            f.len() <= at.len() && f.iter().zip(&at).all(|(f, a)| f == a || *f == "*")
+        })
+    };
+    let read = |v: &serde_json::Value| crate::wire::read_json::<recorder::LogEntry>(serde_json::to_string(v).unwrap().as_bytes()).ok().map(|e| serde_json::to_value(e).unwrap());
+    let said = read(&values[at]);
+    let (mut tried, mut wrong) = (0, Vec::new());
+    for (where_, changed) in changes_of(&values[at]) {
+        if said.is_some() && read(&changed) == said {
+            continue;
+        }
+        tried += 1;
+        let mut lines: Vec<String> = Vec::new();
+        for (j, v) in values.iter().enumerate() {
+            let mut v = if j == at { changed.clone() } else { v.clone() };
+            if let Some(before) = lines.last() {
+                v["prev"] = recorder::line_hash(before).into();
+            }
+            lines.push(serde_json::to_string(&v).unwrap());
+        }
+        let head = recorder::line_hash(lines.last().unwrap());
+        let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+        let report = verify::check(&copy, None, &BTreeMap::new());
+        let seq = values[at]["seq"].as_u64().unwrap();
+        let said_so = not_held(&where_) || (ANOTHER_FORMAT.contains(&where_.as_str()) && another_holons(&report, seq));
+        if report.ok() && !said_so {
+            wrong.push(format!("{where_}: passes: {:?}", report.reruns));
+        }
+    }
+    eprintln!("{tried} changes of a busy run's line tried");
+    assert!(tried > 50, "too few changes: {tried}");
+    assert!(wrong.is_empty(), "{} changes of a busy run's line pass:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// **Guards:** a run's line holds every read its run makes: one with a read taken out reads as
+/// forged, whatever the read answered, a key that wasn't there included (`verify::Logged::read`,
+/// as the server records each, `RunWaits::read`).
+///
+/// **Why:** run again, a read the line didn't hold was answered as a key that isn't there, so a
+/// line with a read that found nothing taken out passed as checked.
+///
+/// **If it fails:** a read taken out passes: verify answers a read its line doesn't hold without
+/// saying the line leaves it out; or the honest export doesn't pass.
+#[test]
+fn a_line_without_a_read_its_run_makes_reads_as_forged() {
+    let (host, _hits) = counting_server();
+    let state = claims_state("");
+    let slug = deploy_text(&state, &idem_text(&host), &host);
+    // A key that isn't there, one set, then read.
+    data_call(&state, &slug, "GET", "/seen/a", "");
+    assert_eq!(data_call(&state, &slug, "PUT", "/set/b", "1").0, 200);
+    data_call(&state, &slug, "GET", "/seen/b", "");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let honest = verify::check(&export, None, &BTreeMap::new());
+    assert!(honest.ok(), "honest: {}", verify::describe(&honest, None));
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let mut tried = 0;
+    for (i, v) in values.iter().enumerate() {
+        for k in 0..v["reads"].as_array().map_or(0, Vec::len) {
+            tried += 1;
+            let mut lines: Vec<String> = Vec::new();
+            for (j, w) in values.iter().enumerate() {
+                let mut w = w.clone();
+                if j == i {
+                    w["reads"].as_array_mut().unwrap().remove(k);
+                }
+                if let Some(before) = lines.last() {
+                    w["prev"] = recorder::line_hash(before).into();
+                }
+                lines.push(serde_json::to_string(&w).unwrap());
+            }
+            let head = recorder::line_hash(lines.last().unwrap());
+            let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+            let report = verify::check(&copy, None, &BTreeMap::new());
+            assert!(!report.ok(), "run {i}'s read {k} taken out passes: {}", verify::describe(&report, None));
+        }
+    }
+    assert!(tried >= 2, "too few reads: {tried}");
 }
 
 /// A run that parks lets go of its claims: the next run on its key waits for nothing.
@@ -15960,7 +16471,7 @@ fn a_run_shows_which_secret_value_it_had_and_still_checks_after_it_rotates() {
     let no_list = recorder::line_hash(&v.to_string());
     let odd = verify::Export { lines: vec![v.to_string()], head: no_list.clone(), ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let report = verify::check(&odd, Some(&no_list), &BTreeMap::new());
-    assert!(matches!(&report.reruns[0].1, verify::Rerun::Differs(why) if why.contains("doesn't list which version")), "{}", verify::describe(&report, None));
+    assert!(matches!(&report.reruns[0].1, verify::Rerun::Differs(why) if why.contains("does not say which version of it the run was given")), "{}", verify::describe(&report, None));
     v.as_object_mut().unwrap().remove("committed").expect("a run given a secret commits to it");
     let bare = v.to_string().replace(&format!(" {}›", given[0]), "›");
     assert!(bare.contains("‹secret:signing_key›") && !bare.contains(&given[0]), "{bare}");
@@ -16968,7 +17479,7 @@ fn a_resumed_run_whose_row_changed_runs_again_from_its_last_wait() {
         let report = verify::check(&export, None, &BTreeMap::new());
         assert!(report.ok(), "{engine}: {}", verify::describe(&report, None));
         // Every part re-runs: the request and the first part of the run it started; the token it
-        // was handed back, and the request that carried it, checked given what the log kept; and
+        // was handed back, and the request that carried it, checked using what the record kept; and
         // the resumed part that ran again too.
         let matched = report.reruns.iter().filter(|(_, r)| *r == verify::Rerun::Matched).count();
         assert_eq!(matched, 4, "{engine}: the resumed part that ran again re-runs offline: {}", verify::describe(&report, None));
@@ -18723,9 +19234,9 @@ fn payout_events_runs_each_message_once_and_sends_a_failed_payouts_retry_to_its_
     assert!(runs()[6]["error"].as_str().is_some_and(|e| e.starts_with(queues::SEND_FAILED)));
     drop(held);
 
-    // Its runs check offline, and the URL's key is in no log. Those that failed past what the queue
-    // takes aren't checked: what the server dropped, run again, is sent (verify isn't given its
-    // bindings), so the export checks only so far.
+    // Its runs check offline, and the URL's key is in no log. Those the server dropped past what
+    // the queue takes aren't checked: the largest it takes is its binding's, which the export
+    // doesn't hold, so the export checks only so far.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let failed = |r: &verify::Rerun| matches!(r, verify::Rerun::Skipped(why) if why.contains("message not sent"));
@@ -18888,7 +19399,7 @@ fn two_servers_hold_one_document_through_mongodb() {
     }
     db.notes().insert_one(mongodb::bson::doc! { "_id": "n1", "paid": false }).run().unwrap();
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport notes from \"database:notes\"\nimport host from \"host:{host}\"\n\nflow(\"pay-note\", {{ deployment: {{ port: 18172 }} }})\n\nroute.post(\"/pay/:id\", async (req) => {{\n  const note = notes.find_one(\"notes\", {{ _id: req.params.id, paid: false }})\n  const r = await host.get(`/slow?note=${{note._id}}`)\n  notes.update(\"notes\", {{ _id: note._id }}, {{ \"$set\": {{ paid: true, by: r.body }} }}, {{ expect: 1 }})\n  return {{ paid: note._id }}\n}})\n"
+        "import {{ flow, route, status }} from \"holon\"\nimport notes from \"database:notes\"\nimport host from \"host:{host}\"\n\nflow(\"pay-note\", {{ deployment: {{ port: 18172 }} }})\n\nroute.post(\"/pay/:id\", async (req) => {{\n  const note = notes.find_one(\"notes\", {{ _id: req.params.id, paid: false }})\n  if (note === undefined) return status(404)\n  const r = await host.get(`/slow?note=${{note._id}}`)\n  notes.update(\"notes\", {{ _id: note._id }}, {{ \"$set\": {{ paid: true, by: r.body }} }}, {{ expect: 1 }})\n  return {{ paid: note._id }}\n}})\n"
     );
     let slugs = [deploy_text(&servers[0], &text, &host), deploy_text(&servers[1], &text, &host)];
     let (first, second) = second_waits_for_first(&servers[1], &gate, || data_call(&servers[0], &slugs[0], "POST", "/pay/n1", ""), || data_call(&servers[1], &slugs[1], "POST", "/pay/n1", ""));
@@ -19410,7 +19921,7 @@ fn the_deepest_route_a_server_runs_fits_a_runtimes_thread() {
             };
         }
         let top = state.store.clone().get(&below).unwrap().unwrap();
-        let method = Unit { params: vec![Param::frozen("name", "method")], ..holon_core::interface_of("field").unwrap() };
+        let method = Unit { params: vec![Param::frozen("name", "method"), Param::frozen("missing", "fail")], ..holon_core::interface_of("field").unwrap() };
         let route_unit = endpoint(&state, "GET", "/deep", vec![method, top], vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)], 0);
         let server = stage(&state, &Unit { body: UnitBody::Composite { children: vec![route_unit], edges: vec![] }, params: vec![Param::frozen("declare", "server"), port_default("18144")], inputs: vec![], outputs: vec![] });
         let deployed = deploy_json(&state, "deep", server, serde_json::json!({ "acknowledge": ["NetworkIngress"] }));
@@ -19709,7 +20220,7 @@ fn a_leaf_with_ports_of_its_own_is_refused_wherever_a_unit_is_taken() {
         }
         let changed = verify::Export { head: recorder::line_hash(lines.last().unwrap()), lines, units: file_units, ..export };
         let report = verify::check(&changed, None, &BTreeMap::new());
-        let reran: Vec<_> = report.reruns.iter().filter(|(_, r)| matches!(r, verify::Rerun::Differs(why) if said(why) && why.contains("the server doesn't run it"))).collect();
+        let reran: Vec<_> = report.reruns.iter().filter(|(_, r)| matches!(r, verify::Rerun::Differs(why) if said(why) && why.contains("the server does not run such a version"))).collect();
         assert!(!reran.is_empty() && reran.len() == report.reruns.len(), "{what}, a run file: {}", verify::describe(&report, None));
 
         // A deployments file that holds it, as one deployed before the rule would: the server
@@ -20501,14 +21012,14 @@ fn what_an_unrecorded_writer_leaves_out_is_unchecked_not_a_break() {
     let said = verify::describe(&report, None);
     assert!(report.ok(), "{said}");
     let states = report.states.as_ref().unwrap();
-    let why = "where it began: an unrecorded handler that writes the state may have run before it, which the log doesn't hold";
+    let why = "where it began: the state's keys that changed since the run before it are all written by unrecorded handlers, one of which may have run in between";
     assert_eq!(states.unchecked.get(why), Some(&vec![1]), "{said}");
-    assert!(said.contains(why), "{said}");
+    assert!(said.contains(&format!("  Failed to check where run 1 began: {}\n", &why["where it began: ".len()..])), "{said}");
 
     // Only what it may write: a cell it doesn't write that moved is a break, and so is what moved
     // where its units aren't all here, as it may then write any.
     let copy = || -> verify::Export { serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
-    let broke = (1, "it began from a state the run before it (run 0) didn't leave, nor a run beside it".to_string());
+    let broke = (1, "the state its record says it began with is not the one the run before it (run 0) left, nor one a run beside it left".to_string());
     let mut moved = copy();
     let mut line: serde_json::Value = serde_json::from_str(&moved.lines[1]).unwrap();
     line["state_before"]["k"] = serde_json::json!({ "type": "Number", "value": 5.0 });
@@ -20576,11 +21087,11 @@ fn what_a_lost_lazy_record_moved_is_unchecked_not_a_break() {
         report.states.unwrap()
     };
     let states = lost(&|_| {});
-    let why = "where it began: a lazy handler that writes the state may have run before it, its record or the state it saved lost to a crash";
+    let why = "where it began: the state's keys that changed since the run before it are all written by lazy or unrecorded handlers, and a lazy one may have run in between, its record or saved state lost to a crash";
     assert_eq!(states.unchecked.get(why), Some(&vec![2]), "{:?}", states.unchecked);
     assert!(states.breaks.is_empty(), "{:?}", states.breaks);
     let states = lost(&|after| after["state_before"]["k"] = serde_json::json!({ "type": "Number", "value": 5.0 }));
-    assert!(states.breaks.contains(&(2, "it began from a state the run before it (run 0) didn't leave, nor a run beside it".to_string())), "{:?}", states.breaks);
+    assert!(states.breaks.contains(&(2, "the state its record says it began with is not the one the run before it (run 0) left, nor one a run beside it left".to_string())), "{:?}", states.breaks);
     let _ = std::fs::remove_file(state.deployments_path.at().unwrap());
     let _ = std::fs::remove_dir_all(state.deployments_path.beside("logs").unwrap());
 }
@@ -21459,6 +21970,41 @@ fn a_call_that_cant_be_made_says_why() {
     assert_eq!(error("g"), None, "granted back");
 }
 
+/// A sample answers what its own text says it answers when it can't do its work: each row a
+/// request that sends nothing outside the server (no prompt, so no call; an id that can't be a
+/// path segment; no signature; a billing that isn't there). Since stage 3 a read of a missing
+/// value fails, as JavaScript's throws, so a route that read on past what it lacked failed with
+/// a 500 before its `?? status(…)` could answer (chat-proxy, found by the end-to-end run): each
+/// checks first, as one writes it in JavaScript. The golden record holds the samples that need
+/// nothing outside the server; these call out, so this holds the answers that don't.
+#[test]
+fn a_samples_answer_when_it_cant_do_its_work_is_the_one_its_text_says() {
+    let rows: &[(&str, &str, &str, &str, u16)] = &[
+        (include_str!("../../holon-author/samples/chat-proxy.holon.ts"), "POST", "/chat", "{}", 400),
+        (include_str!("../../holon-author/samples/chat-proxy.holon.ts"), "POST", "/room", "{}", 400),
+        (include_str!("../../holon-author/samples/gemini-chat.holon.ts"), "POST", "/chat", "{}", 400),
+        (include_str!("../../holon-author/samples/dexpaprika.holon.ts"), "GET", "/networks/a%25b/dexes", "", 400),
+        (include_str!("../../holon-author/samples/dexpaprika.holon.ts"), "GET", "/networks/ethereum/pools/a%25b", "", 400),
+        (include_str!("../../holon-author/samples/stripe-to-slack.holon.ts"), "POST", "/stripe", "{}", 400),
+        (include_str!("../../holon-author/samples/shop.holon.ts"), "POST", "/orders", r#"{"id":"o1","amount":1}"#, 502),
+    ];
+    let mut wrong = Vec::new();
+    for (text, method, path, body, want) in rows {
+        let state = test_state();
+        let slug = deploy_plain_text(&state, text);
+        let (status, said, _) = data_call(&state, &slug, method, path, body);
+        if status != *want {
+            let error = log_entries(&state, &slug).last().map(|e| e["error"].to_string()).unwrap_or_default();
+            wrong.push(format!("{slug} {method} {path}: {status}, not {want} ({said}; {error})"));
+        }
+        // Shop's order is kept only once billing answered.
+        if slug == "shop" && data_call(&state, &slug, "GET", "/orders/o1", "").0 != 404 {
+            wrong.push("shop kept the order billing didn't answer".into());
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What arrives is parsed as JSON only for a handler that reads its parsed form (`req.json`, a
 /// websocket message's `json`), as JavaScript's `await req.json()` throws only where it is
 /// called: one that never reads it, sent text that isn't JSON, has no parse in its run and no
@@ -21919,7 +22465,9 @@ fn profile_one_route() {
 fn the_server_records_what_its_golden_record_holds() {
     fn normalized(mut v: serde_json::Value) -> serde_json::Value {
         if let Some(o) = v.as_object_mut() {
-            for k in ["at_ms", "duration_ms", "saving", "prev", "grant"] {
+            // The line's format and writer are the same on every line this Holon writes, the
+            // writer's version other at each release: `tests::kept_records` holds them.
+            for k in ["at_ms", "duration_ms", "saving", "prev", "grant", "format", "holon"] {
                 o.remove(k);
             }
             // The state's id is random; where the run stands among its commits stays.

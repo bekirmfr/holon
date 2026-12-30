@@ -21,9 +21,9 @@ pub const GENESIS: &[&str] = &[
     // pure — language core (16)
     "const", "add", "multiply", "subtract", "divide", "compare", "and", "or", "not", "select",
     "cons", "head", "tail", "is_empty", "fold", "map",
-    // pure — numbers (11): JavaScript's Math, Number and numeric operators (numbers.rs), a family
+    // pure — numbers (12): JavaScript's Math, Number and numeric operators (numbers.rs), a family
     // of functions told apart by a frozen param (`FAMILIES`)
-    "math", "max", "min", "aggregate", "atan2", "power", "remainder", "bitwise", "number_test", "to_number",
+    "math", "max", "min", "aggregate", "atan2", "power", "remainder", "negate", "bitwise", "number_test", "to_number",
     "number_format",
     // pure — text (19): JavaScript's string methods and the URI functions (texts.rs), counting
     // UTF-16 code units; `slice` and `index_of` take a list too, as JavaScript names them on both
@@ -77,11 +77,13 @@ pub const GENESIS: &[&str] = &[
     // pure — OpenPGP (3): a message encrypted to a public key, a detached signature checked with
     // one, and what a key says (pgp.rs, host-capabilities L4 §5.1.11)
     "pgp_encrypt", "pgp_verify", "pgp_key",
-    // pure — universal, any-typed (9): as_text is to_text's message form, the identity on text;
+    // pure — universal, any-typed (12): as_text is to_text's message form, the identity on text;
     // coalesce is the first input that arrived, `default` with its fallback on a wire; has_value
-    // whether its input arrived; fail is nothing, its message the run log's reason (the
-    // language's `throw`)
-    "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "coalesce", "equals", "fail",
+    // whether its input arrived; drop_null passes its input on unless it is null, so `??` counts a null
+    // as missing; called_on is what a method is called on, which fails where that is missing or null
+    // (stage 3 step 8); strict_equals is `===`, false where one side is missing; fail is nothing, its
+    // message the run log's reason (the language's `throw`)
+    "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "called_on", "coalesce", "equals", "strict_equals", "fail",
     // request/response — performed by the host, answered in the next round (2): a request, and
     // one whose body is a file a handle names
     "http_request", "http_upload", "http_stream",
@@ -230,11 +232,34 @@ pub const FAMILIES: &[(&str, &str, &[&str])] = &[
     ("csv_format", "separator", crate::csv::SEPARATORS),
     ("xml_format", "declaration", crate::xml::DECLARATIONS),
     ("xml_format", "layout", crate::xml::LAYOUTS),
+    ("field", "missing", MISSING),
+    ("lookup", "missing", MISSING),
+    ("get", "missing", MISSING),
+    ("called_on", "missing", MISSING),
 ];
+
+/// What a read (`field`, `lookup`, `get`, `called_on`) does when what it reads from is missing or
+/// null, its `missing` setting: `fail`, as `a.b`, `a[k]` and `a.m()` are written, or `nothing`, as
+/// `a?.b`, `a?.[k]` and `a?.m()` are (owner, 2026-12-19, how the canvas shows a `?.` read: "Same
+/// step with a setting."; the words: "Keep"). A read whose setting is `fail` fails there
+/// ([`Failing::Reads`]).
+pub const MISSING: &[&str] = &["fail", "nothing"];
 
 /// The values leaf `name`'s family parameter `param` may take, if it is one.
 pub fn family_values(name: &str, param: &str) -> Option<&'static [&'static str]> {
     FAMILIES.iter().find(|(leaf, p, _)| *leaf == name && *p == param).map(|(_, _, values)| *values)
+}
+
+/// Leaf `name`'s interface as placed where it can fail: its catalog entry's ([`interface_of`]),
+/// and for one reached as placed ([`REACHED_AS_PLACED`], `a === b`) its reach taken last and its
+/// failure given after its answer, as the translator places it.
+pub fn interface_failing(name: &str) -> Option<Unit> {
+    let mut unit = interface_of(name)?;
+    if REACHED_AS_PLACED.contains(&name) {
+        unit.inputs.push(Port { name: TRIGGER.into(), ty: Type::Any });
+        unit.outputs.push(Port { name: FAILED.into(), ty: Type::Record });
+    }
+    Some(unit)
 }
 
 /// The canonical genesis interface for `name`, or `None` if it is not a genesis primitive
@@ -268,12 +293,16 @@ pub fn interface_of(name: &str) -> Option<Unit> {
             vec![Param::frozen("op", "=")],
             Boolean,
         ),
-        "and" | "or" => prim(vec![port("a", Boolean), port("b", Boolean)], vec![], Boolean),
+        // JavaScript's `&&` and `||`: any values in, the one that decides out (stage 3).
+        "and" | "or" => prim(vec![port("a", Any), port("b", Any)], vec![], Any),
         "not" => prim(vec![port("v", Boolean)], vec![], Boolean),
 
         // ── pure — numbers ── a family's function is a frozen param, at its first value.
         "math" => prim(vec![port("x", Number)], vec![Param::frozen("fn", "abs")], Number),
         "max" | "min" | "power" | "remainder" => prim(vec![port("a", Number), port("b", Number)], vec![], Number),
+        // JavaScript's `-x` (stage 3, the owner 2026-12-22: "Use \"cannot negate\""): its own
+        // step, so a failure names what was written, not the `x * -1` it was made as before.
+        "negate" => prim(vec![port("x", Number)], vec![], Number),
         "aggregate" => prim(vec![port("xs", Type::List(Box::new(Number)))], vec![Param::frozen("fn", "max")], Number),
         "atan2" => prim(vec![port("y", Number), port("x", Number)], vec![], Number),
         "bitwise" => prim(vec![port("a", Number), port("b", Number)], vec![Param::frozen("op", "and")], Number),
@@ -333,7 +362,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
 
         // ── pure — list convenience ──
         "list" => prim(vec![port("a", Any), port("b", Any)], vec![], Type::list_any()),
-        "get" => prim(vec![port("list", Type::list_any()), port("index", Number)], vec![], Any),
+        "get" => prim(vec![port("list", Type::list_any()), port("index", Number)], vec![Param::frozen("missing", "fail")], Any),
         "append" => prim(vec![port("list", Type::list_any()), port("item", Any)], vec![], Type::list_any()),
         // `append` adds one item; `extend` adds every item of a second list (`concat` is text's).
         "extend" => prim(vec![port("list", Type::list_any()), port("items", Type::list_any())], vec![], Type::list_any()),
@@ -385,7 +414,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         // recursive checker keeps Product and List apart. Dictionary<K,V> is sugar for List<Pair>.
         // ── pure — record kit ── `name` defaults to "id", so a dropped node is valid at once.
         "record" => prim(vec![], vec![], Type::Record),
-        "field" => prim(vec![port("record", Type::Record)], vec![Param::frozen("name", "id")], Any),
+        "field" => prim(vec![port("record", Type::Record)], vec![Param::frozen("name", "id"), Param::frozen("missing", "fail")], Any),
         "with_field" => prim(
             vec![port("record", Type::Record), port("value", Any)],
             vec![Param::frozen("name", "id")],
@@ -394,7 +423,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         "without_field" => prim(vec![port("record", Type::Record)], vec![Param::frozen("name", "id")], Type::Record),
         "keys" => prim(vec![port("record", Type::Record)], vec![], Type::List(Box::new(Text))),
         // The same three operations with the key as an input: a record used as a keyed collection.
-        "lookup" => prim(vec![port("record", Type::Record), port("key", Text)], vec![], Any),
+        "lookup" => prim(vec![port("record", Type::Record), port("key", Text)], vec![Param::frozen("missing", "fail")], Any),
         "insert" => prim(
             vec![port("record", Type::Record), port("key", Text), port("value", Any)],
             vec![],
@@ -546,7 +575,13 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         // Whether `value` arrived: true when it did, a NaN or `false` too, false when it didn't.
         // It runs with its input absent, as `default` does.
         "has_value" => prim(vec![port("value", Any)], vec![], Boolean),
+        "drop_null" => prim(vec![port("value", Any)], vec![], Any),
+        // What a method is called on, `x` in `x.m(…)` (stage 3 step 8; the owner, 2026-12-24, how
+        // the canvas shows it: "A step of its own"): JavaScript reads `x.m` first, so it is a read
+        // of a part ([`PART_READS`]) named by the method, and gives `x` on.
+        "called_on" => prim(vec![port("value", Any)], vec![Param::frozen("name", "method"), Param::frozen("missing", "fail")], Any),
         "equals" => prim(vec![port("a", Any), port("b", Any)], vec![], Boolean),
+        "strict_equals" => prim(vec![port("a", Any), port("b", Any)], vec![], Boolean),
 
         // ── drivers — sourced (no inputs; host-supplied). Concrete where unambiguous, `Any` where
         //    the payload is genuinely polymorphic (the editor may specialize later). ──
@@ -740,12 +775,13 @@ pub fn interface_of(name: &str) -> Option<Unit> {
     // A write, a call out or a wait takes its trigger last: what starts it, never read (eval drops
     // it), so a sink belongs to whatever started the run that reaches it (docs/L4s/triggers-L4.md
     // §3), and a wait is asked only where it is reached.
-    if takes_a_trigger(name) {
+    // (One reached as placed takes neither as the catalog has it: [`REACHED_AS_PLACED`].)
+    if takes_a_trigger(name) && !REACHED_AS_PLACED.contains(&name) {
         unit.inputs.push(port(TRIGGER, Any));
     }
     // A step that can fail says so on a second output, after its value: its failure, `{name,
     // message}`, where it failed (the text-means-JavaScript design of 2026-11-24, decision 1).
-    if can_fail(name).is_some() {
+    if can_fail(name).is_some() && !REACHED_AS_PLACED.contains(&name) {
         unit.outputs.push(port(FAILED, Type::Record));
     }
     Some(unit)
@@ -797,6 +833,23 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     // `throw new Error(message)`: the one whose message is what it was handed ([`thrown`]), so
     // its failure holds what made the message (taint.rs).
     ("fail", "Error", ""),
+    // A read of a part of a value ([`PART_READS`]): its own rule words its failure
+    // ([`Failing::Reads`]); these words name it where a failure is spoken of ("a read above it").
+    ("field", "TypeError", "a read"),
+    ("lookup", "TypeError", "a read"),
+    ("get", "TypeError", "a read"),
+    ("called_on", "TypeError", "a read"),
+    // A comparison ([`COMPARISONS`]): its own rule words its failure ([`Failing::Compares`]).
+    ("compare", "TypeError", "a comparison"),
+    ("strict_equals", "TypeError", "a comparison"),
+    // A calculation ([`ARITHMETIC`]): its own rule words its failure ([`Failing::Computes`]).
+    ("add", "TypeError", "a calculation"),
+    ("subtract", "TypeError", "a calculation"),
+    ("multiply", "TypeError", "a calculation"),
+    ("divide", "TypeError", "a calculation"),
+    ("remainder", "TypeError", "a calculation"),
+    ("power", "TypeError", "a calculation"),
+    ("negate", "TypeError", "a calculation"),
 ];
 
 /// The failure `fail` gives, `throw new Error(message)`'s: `{name: "Error", message}`, the
@@ -839,10 +892,253 @@ pub const FAILS_WHEN_REACHED: &[(&str, &str)] = &[
     ("fail", ""),
 ];
 
+/// The reads of a part of a value a `.` or a `[]` makes: `field` (`a.name`), `lookup` (`a[key]`)
+/// and `get` (`xs[i]`), and `called_on`, a method's read off what it is called on (`a.m` in
+/// `a.m()`, stage 3 step 8), which gives `a` on. Reached, each fails where what it reads from is
+/// missing or null, as JavaScript throws a TypeError there, unless its `missing` setting
+/// ([`MISSING`]) is `nothing`, as `a?.name` is written; a part that isn't there is nothing, as
+/// JavaScript gives undefined (stage 3, step 4). Each takes its reach ([`takes_a_trigger`]),
+/// whatever its setting: not reached, it gives nothing and no failure.
+pub const PART_READS: &[&str] = &["field", "lookup", "get", "called_on"];
+
+/// Whether leaf `name` is a read of a part of a value ([`PART_READS`]).
+pub fn is_part_read(name: &str) -> bool {
+    PART_READS.contains(&name)
+}
+
+/// The part a read of a part reads ([`PART_READS`]), as its failure names it: a field or a method
+/// by its name, a key or an item by what it is (a key or an index is a value, which a failure
+/// never says).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// `field`: `cannot read "amount" of nothing`; `called_on`, the method's: `cannot read
+    /// "toUpperCase" of nothing`, as JavaScript reads `x.toUpperCase` first.
+    Field,
+    /// `lookup`: `cannot read a key of nothing`.
+    Key,
+    /// `get`: `cannot read an item of nothing`.
+    Item,
+}
+
+/// The comparisons: `compare` (`<`, `<=`, `>`, `>=`, and the canvas's `=` and `!=`) and
+/// `strict_equals` (`===`, `!==`). Reached, each fails where its comparison can't be made, in words
+/// that name the kinds of what it was handed, never a value (stage 3, step 5: the design's decision
+/// 8, the owner 2026-11-24, "Yes, it fails", knowingly stricter than JavaScript, which converts):
+/// `compare` where a side is missing or null, or the two aren't two numbers or two texts
+/// (`cannot compare a text with a number`); `strict_equals` only where neither side arrived (the
+/// owner, 2026-12-18: "Never equal"; one side missing is `false`, as JavaScript's `undefined ===
+/// x`). Each takes its reach ([`takes_a_trigger`]): not reached, it gives nothing and no failure.
+/// A `strict_equals` does only as placed so ([`REACHED_AS_PLACED`]).
+pub const COMPARISONS: &[&str] = &["compare", "strict_equals"];
+
+/// The leaves that take their reach and give their failure only where they are placed so, as a
+/// list's method gives its function's failure only where it is placed with `failed`
+/// ([`PASSES_EXTRA`]): `strict_equals`, whose catalog entry has neither and never fails (two
+/// missing sides give nothing). The translator places `a === b` so, its two sides values that may
+/// both be missing; `x === "admin"`, a side always there, can't fail, and is placed as the catalog
+/// has it, as `strict_equals(a, b)` is (lower.rs `strict_equals`).
+pub const REACHED_AS_PLACED: &[&str] = &["strict_equals"];
+
+/// Whether leaf `name` is a comparison ([`COMPARISONS`]).
+pub fn is_comparison(name: &str) -> bool {
+    COMPARISONS.contains(&name)
+}
+
+/// The calculations: `add` (`+`), `subtract` (`-`), `multiply` (`*`), `divide` (`/`), `remainder`
+/// (`%`), `power` (`**`, `Math.pow`) and `negate` (`-x`). Reached, each fails where its
+/// calculation can't be made, in words that name the kinds of what it was handed, never a value
+/// (stage 3, step 6: the design's decision 8, the owner 2026-11-24, "Yes, it fails", knowingly
+/// stricter than JavaScript, which converts, and has NaN and Infinity, which a flow hasn't): a side
+/// missing or null (`cannot multiply a number and nothing`, `cannot negate nothing`), two kinds it can't calculate with
+/// (`cannot multiply a number and a text`; `add` joins a text with a number or a boolean, as
+/// JavaScript's `+` does), a division by zero (`cannot divide a number by zero`), a result past the
+/// largest number. Each takes its reach ([`takes_a_trigger`]): not reached, it gives nothing and
+/// no failure.
+pub const ARITHMETIC: &[&str] = &["add", "subtract", "multiply", "divide", "remainder", "power", "negate"];
+
+/// Whether leaf `name` is a calculation ([`ARITHMETIC`]).
+pub fn is_arithmetic(name: &str) -> bool {
+    ARITHMETIC.contains(&name)
+}
+
+/// Whether leaf `name` is an operator that can fail: a comparison ([`COMPARISONS`]) or a
+/// calculation ([`ARITHMETIC`]). Each is a value made of its sides, tied where its line is
+/// reached, as a read of a part is.
+pub fn is_operator(name: &str) -> bool {
+    is_comparison(name) || is_arithmetic(name)
+}
+
+/// Whether leaf `name` is a pure step that takes its reach: one of [`FAILS_WHEN_REACHED`], a read
+/// of a part ([`PART_READS`]) or an operator ([`COMPARISONS`], [`ARITHMETIC`]). Each computes a
+/// value, or its failure where it is reached; none does anything, so none is held back or made
+/// for what it does.
+pub fn pure_and_reached(name: &str) -> bool {
+    given_nothing(name).is_some() || is_part_read(name) || is_operator(name)
+}
+
 /// The message pure step `name` fails with where it is reached and handed nothing, if it is one
 /// ([`FAILS_WHEN_REACHED`]).
 pub fn given_nothing(name: &str) -> Option<&'static str> {
     FAILS_WHEN_REACHED.iter().find(|(leaf, _)| *leaf == name).map(|&(_, message)| message)
+}
+
+/// How a pure step that can fail says it failed, once reached: what it was handed and what it
+/// gave decide whether it failed, and its failure's words are fixed, or name the kinds of what it
+/// was handed, never a value of it (a failure says nearly the same whatever a secret made its
+/// input; taint.rs). The leaf's own rule ([`failing`]), which both evaluators ask
+/// ([`Failing::failure`]), so a step's failure and its words are its leaf's, not the evaluator's.
+///
+/// A call or a read of the host's is answered by the host ([`call_failure`], [`read_failure`]), and
+/// a throw fails with what it is handed ([`thrown`]): none has a rule here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Failing {
+    /// A step of [`FAILS_WHEN_REACHED`]: handed nothing, it fails in those words; handed every
+    /// input and giving nothing (a text that isn't JSON, a token that doesn't verify), in its
+    /// [`CAN_FAIL`] words, as JavaScript throws there. `error` names the error both ways.
+    GivesNothing { error: &'static str, nothing: &'static str, message: &'static str },
+    /// A read of a part of a value ([`PART_READS`]): handed nothing or null to read from, it fails
+    /// (`cannot read "amount" of nothing`, `… of null`), unless its `missing` setting is `nothing`;
+    /// handed anything else, what it gave is its value, nothing for a part that isn't there.
+    Reads { error: &'static str, part: Part },
+    /// A comparison ([`COMPARISONS`]): `compare` fails where it gave nothing (a side missing or
+    /// null, or two kinds it can't compare), `strict_equals` (`both`) only where neither side
+    /// arrived; the words name each side's kind (`cannot compare a text with a number`).
+    Compares { error: &'static str, both: bool },
+    /// A calculation ([`ARITHMETIC`]): it fails where it gave nothing, in words that name what it
+    /// is (`leaf`) and the kinds of the two sides it couldn't calculate with (`cannot multiply a
+    /// number and a text`), or why two numbers gave none (`cannot divide a number by zero`).
+    Computes { error: &'static str, leaf: &'static str },
+}
+
+/// What a comparison's failure calls a value it was handed ([`Failing::Compares`]): its kind,
+/// never the value.
+fn kind_of(v: Option<&crate::Value>) -> &'static str {
+    use crate::Value;
+    match v {
+        None => "nothing",
+        Some(v) if v.is_null() => "null",
+        Some(Value::Number(_)) => "a number",
+        Some(Value::Text(_)) => "a text",
+        Some(Value::Boolean(_)) => "a boolean",
+        Some(Value::List(_)) => "a list",
+        Some(Value::Record(_)) => "a record",
+        Some(Value::Bytes(_)) => "bytes",
+        Some(Value::Sum { .. }) => "a choice",
+        Some(Value::Effect { .. }) => "an effect",
+    }
+}
+
+/// The rule pure leaf `name` fails by, once reached ([`Failing`]): none for a leaf that can't
+/// fail, or that the host answers, or a throw.
+pub fn failing(name: &str) -> Option<Failing> {
+    if name == "fail" || CALLS.contains(&name) || is_read(name) {
+        return None;
+    }
+    let (error, message) = can_fail(name)?;
+    match name {
+        "field" => Some(Failing::Reads { error, part: Part::Field }),
+        "lookup" => Some(Failing::Reads { error, part: Part::Key }),
+        "get" => Some(Failing::Reads { error, part: Part::Item }),
+        "called_on" => Some(Failing::Reads { error, part: Part::Field }),
+        "compare" => Some(Failing::Compares { error, both: false }),
+        "strict_equals" => Some(Failing::Compares { error, both: true }),
+        leaf if is_arithmetic(leaf) => ARITHMETIC.iter().find(|a| **a == leaf).map(|&leaf| Failing::Computes { error, leaf }),
+        _ => Some(Failing::GivesNothing { error, nothing: given_nothing(name)?, message }),
+    }
+}
+
+impl Failing {
+    /// The failure of a step placed with `params` that fails by this rule, reached and handed
+    /// `given` (each of its inputs but its reach, `None` where it didn't come) and giving `gave`:
+    /// `{name, message}`, or none where what it gave is its value.
+    pub fn failure(self, params: &[Param], given: &[Option<&crate::Value>], gave: Option<&crate::Value>) -> Option<crate::Value> {
+        let setting = |k: &str| params.iter().find(|p| p.name() == k).and_then(|p| p.value());
+        match self {
+            Failing::GivesNothing { error, nothing, message } => match (given.iter().any(Option::is_none), gave) {
+                (true, _) => Some(failure(error, nothing)),
+                (false, None) => Some(failure(error, message)),
+                (false, Some(_)) => None,
+            },
+            Failing::Reads { .. } if setting("missing") == Some("nothing") => None,
+            Failing::Reads { error, part } => {
+                let of = match given.first().copied().flatten() {
+                    None => "nothing",
+                    Some(v) if v.is_null() => "null",
+                    Some(_) => return None,
+                };
+                let what = match part {
+                    Part::Field => format!("\"{}\"", setting("name").unwrap_or_default()),
+                    Part::Key => "a key".to_string(),
+                    Part::Item => "an item".to_string(),
+                };
+                Some(failure(error, &format!("cannot read {what} of {of}")))
+            }
+            Failing::Compares { error, both } => {
+                let made = match both {
+                    true => given.iter().any(Option::is_some),
+                    false => gave.is_some(),
+                };
+                if made {
+                    return None;
+                }
+                let side = |i: usize| kind_of(given.get(i).copied().flatten());
+                Some(failure(error, &format!("cannot compare {} with {}", side(0), side(1))))
+            }
+            Failing::Computes { .. } if gave.is_some() => None,
+            Failing::Computes { error, leaf } => Some(failure(error, &cannot_calculate(leaf, given))),
+        }
+    }
+}
+
+/// Why calculation `leaf` ([`ARITHMETIC`]), handed `given`, gave nothing ([`Failing::Computes`]).
+/// Its sides are taken left to right, as JavaScript's `1 + 2 + "a"` is: the first two it couldn't
+/// calculate with are named by their kinds; where both were numbers, why they gave none.
+fn cannot_calculate(leaf: &str, given: &[Option<&crate::Value>]) -> String {
+    use crate::Value;
+    let verb = |a: &str, b: &str| match leaf {
+        "add" => format!("cannot add {a} and {b}"),
+        "subtract" => format!("cannot subtract {b} from {a}"),
+        "multiply" => format!("cannot multiply {a} and {b}"),
+        "power" => format!("cannot raise {a} to {b}"),
+        // One side: what it was handed (a negation of a number never fails).
+        "negate" => format!("cannot negate {a}"),
+        _ => format!("cannot divide {a} by {b}"),
+    };
+    // The sides as the calculation reaches them: what the ones before gave, and the next.
+    let mut so_far: Option<Value> = given.first().copied().flatten().cloned();
+    for next in given.iter().skip(1).copied() {
+        let made = match (&so_far, next) {
+            (Some(a), Some(b)) => crate::primitives::compute(leaf, &[a, b], &[]),
+            _ => None,
+        };
+        match made {
+            Some(v) => so_far = Some(v),
+            None => {
+                let (a, b) = (so_far.as_ref(), next);
+                return match (a, b) {
+                    (Some(Value::Number(x)), Some(Value::Number(y))) => out_of_range(leaf, *x, *y),
+                    _ => verb(kind_of(a), kind_of(b)),
+                };
+            }
+        }
+    }
+    // One side only (a step placed with its other input unwired): it is the one that is missing.
+    verb(kind_of(so_far.as_ref()), "nothing")
+}
+
+/// Why two numbers gave no number for calculation `leaf`: a division by zero, a power JavaScript
+/// gives NaN or Infinity for, or a result past the largest number.
+fn out_of_range(leaf: &str, a: f64, b: f64) -> String {
+    match leaf {
+        "divide" | "remainder" if b == 0.0 => "cannot divide a number by zero".into(),
+        "power" if a == 0.0 && b < 0.0 => "cannot raise zero to a negative power".into(),
+        "power" if a < 0.0 && b.fract() != 0.0 => "cannot raise a negative number to a fraction".into(),
+        "add" => "cannot add: the result is too large".into(),
+        "subtract" => "cannot subtract: the result is too large".into(),
+        "multiply" => "cannot multiply: the result is too large".into(),
+        "power" => "cannot raise: the result is too large".into(),
+        _ => "cannot divide: the result is too large".into(),
+    }
 }
 
 /// The reads the host answers from what the run found: a collection's items, a folder's files, a
@@ -929,14 +1225,22 @@ pub fn call_fails(leaf: &str) -> &'static [&'static str] {
 /// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
 /// every answer as its value: no line ends at it.
 pub fn fails_once_run(name: &str) -> bool {
-    given_nothing(name).is_some() || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+    given_nothing(name).is_some() || is_part_read(name) || is_operator(name) || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
 }
 
-/// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]), or a
-/// list's method placed with an output `failed` (`has_failed`), which gives on its function's
-/// failure (eval.rs `Did`, S2 3).
-pub fn fails_with(name: &str, has_failed: bool) -> bool {
-    fails_once_run(name) || (has_failed && PASSES_EXTRA.contains(&name))
+/// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]) but
+/// a read whose `missing` setting (`missing`, as placed) is `nothing` ([`reads_quietly`]) and one
+/// reached as placed ([`REACHED_AS_PLACED`]) placed without an output `failed` (`has_failed`),
+/// or a list's method placed with one, which gives on its function's failure (eval.rs `Did`, S2 3).
+pub fn fails_with(name: &str, missing: Option<&str>, has_failed: bool) -> bool {
+    (fails_once_run(name) && !reads_quietly(name, missing) && (has_failed || !REACHED_AS_PLACED.contains(&name))) || (has_failed && PASSES_EXTRA.contains(&name))
+}
+
+/// Whether a read placed as leaf `name` with its `missing` setting `missing` reads quietly, as
+/// `a?.name` does: nothing where what it reads from is missing or null, never a failure
+/// ([`PART_READS`]).
+pub fn reads_quietly(name: &str, missing: Option<&str>) -> bool {
+    is_part_read(name) && missing == Some("nothing")
 }
 
 /// The kinds of a call's failure decided by what the call was given rather than by the far side
@@ -973,6 +1277,50 @@ pub fn call_failure(leaf: &str, answer: &crate::Value, fails: &[&str]) -> Option
 pub fn failure(name: &str, message: &str) -> crate::Value {
     use crate::Value;
     Value::Record(std::collections::BTreeMap::from([("name".to_string(), Value::Text(name.into())), ("message".to_string(), Value::Text(message.into()))]))
+}
+
+/// What a list method's failure says of where it failed: the words after its message.
+const AT_ITEM: &str = ", at ";
+
+/// The failure a list method's function gave for the item at `place` (from 0) of the list, as
+/// the method hands it out (stage 3 step 7): its message names the item, `cannot compare a text
+/// with a number, at the 2nd item`. One handed out of a list in that function names its item
+/// already, so it names where that list is: `…, at the 2nd item of the 3rd item`. The place is
+/// the item's in the list, whichever way the method walks it (`findLast` from the end). Only
+/// the message changes; a failure that isn't `{name, message}` is handed out as it is.
+pub fn failed_at_item(failure: crate::Value, place: usize) -> crate::Value {
+    use crate::Value;
+    let Value::Record(mut r) = failure else { return failure };
+    let Some(Value::Text(message)) = r.get("message") else { return Value::Record(r) };
+    let item = format!("the {} item", ordinal(place + 1));
+    let said = match message.rfind(AT_ITEM).filter(|&at| names_items(&message[at + AT_ITEM.len()..])) {
+        Some(_) => format!("{message} of {item}"),
+        None => format!("{message}{AT_ITEM}{item}"),
+    };
+    r.insert("message".to_string(), Value::Text(said));
+    Value::Record(r)
+}
+
+/// Whether `tail` is what [`failed_at_item`] writes after [`AT_ITEM`]: `the 2nd item`, `the 2nd
+/// item of the 3rd item`, ….
+fn names_items(tail: &str) -> bool {
+    tail.split(" of ").all(|part| {
+        let Some(n) = part.strip_prefix("the ").and_then(|p| p.strip_suffix(" item")) else { return false };
+        let digits = n.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) && n == ordinal(digits.parse().unwrap_or(0))
+    })
+}
+
+/// `1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`, ….
+pub fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 /// Which of `unit`'s outputs is its [`FAILED`] one, for a leaf that can fail, or a module placed
@@ -1125,17 +1473,20 @@ pub const WAITS: &[&str] = &["await", "approval"];
 
 /// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), a pure
 /// step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a failure)
-/// from "nobody asked" (nothing), or a read of the host's ([`READS`]), asked only where it is
-/// reached, so it fails only there.
+/// from "nobody asked" (nothing), a read of the host's ([`READS`]), asked only where it is
+/// reached, so it fails only there, or a read of a part of a value ([`PART_READS`]) or an
+/// operator ([`COMPARISONS`], [`ARITHMETIC`]), each of which fails only where it is reached too.
 pub fn takes_a_trigger(name: &str) -> bool {
-    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some() || is_read(name)
+    TRIGGERED.contains(&name) || WAITS.contains(&name) || pure_and_reached(name) || is_read(name)
 }
 
 /// Whether leaf `name` is tied to its reach as a step that can fail is, where it is placed in a
-/// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]) or a read
-/// ([`READS`]). Neither is made for what it does: each is a value, computed where it is read.
+/// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]), a read of the
+/// host's ([`READS`]), of a part of a value ([`PART_READS`], whatever its setting), or an operator
+/// ([`COMPARISONS`], [`ARITHMETIC`]). None is made for what it does: each is a value, computed
+/// where it is read.
 pub fn reach_tied(name: &str) -> bool {
-    given_nothing(name).is_some() || is_read(name)
+    pure_and_reached(name) || is_read(name)
 }
 
 /// The sinks that answer: each asks the far side to do something and gives back what it said.
@@ -1249,8 +1600,10 @@ mod tests {
         // (pgp_encrypt, pgp_verify, pgp_key) and the run's random bytes (random_bytes); and
         // mail's (mail_send), and a mailbox's trigger (mail_arrival), and a feed's (feed_event),
         // and a queue's (queue_send, queue_message), and a file as a route's answer (file_serve); and
-        // approval, a waiting point people decide; and has_value, whether a value arrived.
-        assert_eq!(GENESIS.len(), 196);
+        // approval, a waiting point people decide; and has_value, whether a value arrived; and drop_null,
+        // a value where it is not null, what `??` reads; and strict_equals, `===`, false where one
+        // side is missing; and negate, `-x`; and called_on, what a method is called on.
+        assert_eq!(GENESIS.len(), 200);
     }
 
     #[test]
@@ -1363,6 +1716,11 @@ mod tests {
         assert_eq!(compute("multiply", &[&n(2.0), &n(3.0), &n(4.0)], &[]), Some(n(24.0)));
         assert_eq!(compute("and", &[&b(true), &b(true), &b(false)], &[]), Some(b(false)));
         assert_eq!(compute("or", &[&b(false), &b(false), &b(true)], &[]), Some(b(true)));
+        // As JavaScript's `&&` and `||`: the input that decides, of any kind, or the last.
+        assert_eq!(compute("and", &[&t("yes"), &n(5.0)], &[]), Some(n(5.0)));
+        assert_eq!(compute("and", &[&n(0.0), &t("never")], &[]), Some(n(0.0)));
+        assert_eq!(compute("or", &[&t(""), &n(0.0), &t("none")], &[]), Some(t("none")));
+        assert_eq!(compute("or", &[&t("ann"), &t("anonymous")], &[]), Some(t("ann")));
         assert_eq!(compute("max", &[&n(1.0), &n(7.0), &n(3.0)], &[]), Some(n(7.0)));
         assert_eq!(compute("min", &[&n(1.0), &n(7.0), &n(-3.0)], &[]), Some(n(-3.0)));
         assert_eq!(
@@ -1419,8 +1777,9 @@ mod tests {
         let konst = interface_of("const").unwrap();
         assert_eq!(eval(&konst, &[], &r).into_vec(), vec![Some(n(0.0))]);
 
+        // `add` gives its sum, and no failure: a calculation can fail (stage 3 step 6).
         let add = interface_of("add").unwrap();
-        assert_eq!(eval(&add, &[Some(n(2.0)), Some(n(3.0))], &r).into_vec(), vec![Some(n(5.0))]);
+        assert_eq!(eval(&add, &[Some(n(2.0)), Some(n(3.0)), Some(Value::Boolean(true))], &r).into_vec(), vec![Some(n(5.0)), None]);
 
         let not = interface_of("not").unwrap();
         assert_eq!(eval(&not, &[Some(Value::Boolean(true))], &r).into_vec(), vec![Some(Value::Boolean(false))]);
@@ -1460,5 +1819,35 @@ mod tests {
         assert_eq!(some.outputs[0].ty, option_ty.clone());
         assert_eq!(none.inputs.len(), 0);
         assert_eq!(none.outputs[0].ty, option_ty);
+    }
+
+    /// **Guards:** a list method's failure names its item by its place from 1 in plain English
+    /// (`the 2nd item`, `the 11th`, `the 21st`), and one handed out of a list inside the method's
+    /// function names the inner item of the outer (`the 2nd item of the 3rd item`), however deep;
+    /// a message that only nearly ends so has the item named after it; only the message changes.
+    /// **Why:** stage 3 step 7: a failure in a list method's function said why, not where.
+    /// **If it fails:** the place and the message it gave.
+    #[test]
+    fn a_failure_at_an_item_names_it() {
+        let message = |v: &crate::Value| match v {
+            crate::Value::Record(r) => r.get("message").cloned(),
+            _ => None,
+        };
+        let said = |m: &str, place: usize| message(&failed_at_item(failure("TypeError", m), place));
+        let text = |s: &str| Some(crate::Value::Text(s.into()));
+        for (place, item) in [(0, "1st"), (1, "2nd"), (2, "3rd"), (3, "4th"), (10, "11th"), (11, "12th"), (12, "13th"), (20, "21st"), (21, "22nd"), (22, "23rd"), (100, "101st"), (110, "111th"), (111, "112th")] {
+            assert_eq!(said("cannot compare a text with a number", place), text(&format!("cannot compare a text with a number, at the {item} item")), "{place}");
+        }
+        let inner = failed_at_item(failure("TypeError", "cannot read \"n\" of nothing"), 1);
+        let outer = failed_at_item(inner, 2);
+        assert_eq!(message(&outer), text("cannot read \"n\" of nothing, at the 2nd item of the 3rd item"));
+        assert_eq!(message(&failed_at_item(outer, 0)), text("cannot read \"n\" of nothing, at the 2nd item of the 3rd item of the 1st item"));
+        // An author's message that ends as it would, or nearly, is named after it.
+        assert_eq!(said("stopped, at the end", 1), text("stopped, at the end, at the 2nd item"));
+        assert_eq!(said("stopped, at the 2st item", 1), text("stopped, at the 2st item, at the 2nd item"));
+        let named = failed_at_item(failure("Error", "no"), 0);
+        let crate::Value::Record(r) = &named else { panic!("{named:?}") };
+        assert_eq!(r.get("name"), Some(&crate::Value::Text("Error".into())), "the name is as it was");
+        assert_eq!(failed_at_item(crate::Value::Text("x".into()), 3), crate::Value::Text("x".into()), "what isn't a failure is handed out as it is");
     }
 }

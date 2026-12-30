@@ -622,51 +622,51 @@ declare module "holon" {
   }
 
   /**
-   * `add(a: Any, b: Any) -> out: Any`
+   * `add(a: Any, b: Any, trigger: Any) -> out: Any, failed: Record`
    *
-   * Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +.
+   * Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +. Reached with a side missing or null, or one it can't add (a list, a boolean beside numbers), it fails ("cannot add a number and nothing"), as it does past the largest number.
    */
   export function add(...args: any[]): any
 
   /**
-   * `multiply(a: Number, b: Number) -> out: Number`
+   * `multiply(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * Multiplies its numbers. Takes more inputs with +.
+   * Multiplies its numbers. Takes more inputs with +. Reached with a side missing, null or not a number, it fails ("cannot multiply a number and a text"), where JavaScript would convert.
    */
   export function multiply(...args: any[]): any
 
   /**
-   * `subtract(a: Number, b: Number) -> out: Number`
+   * `subtract(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * Subtracts b from a: a − b.
+   * Subtracts b from a: a − b. Reached with a side missing, null or not a number, it fails ("cannot subtract nothing from a number").
    */
   export function subtract(...args: any[]): any
 
   /**
-   * `divide(a: Number, b: Number) -> out: Number`
+   * `divide(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * Divides a by b: a ÷ b. Dividing by zero produces nothing.
+   * Divides a by b: a ÷ b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero"), where JavaScript gives Infinity.
    */
   export function divide(...args: any[]): any
 
   /**
-   * `compare(a: Any, b: Any) -> out: Boolean  {op: =}`
+   * `compare(a: Any, b: Any, trigger: Any) -> out: Boolean, failed: Record  {op: =}`
    *
-   * Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false.
+   * Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false. Reached with a side missing or null, or two values of other kinds (a text and a number), it fails ("cannot compare a text with a number"), where JavaScript would convert.
    */
   export function compare(...args: any[]): any
 
   /**
-   * `and(a: Boolean, b: Boolean) -> out: Boolean`
+   * `and(a: Any, b: Any) -> out: Any`
    *
-   * True when every input is true. Read in order, as JavaScript's && is: the first false decides, and the inputs after it aren't run. Takes more inputs with +.
+   * JavaScript's &&: the first input that counts as false (false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.
    */
   export function and(...args: any[]): any
 
   /**
-   * `or(a: Boolean, b: Boolean) -> out: Boolean`
+   * `or(a: Any, b: Any) -> out: Any`
    *
-   * True when any input is true. Read in order, as JavaScript's || is: the first true decides, and the inputs after it aren't run. Takes more inputs with +.
+   * JavaScript's ||: the first input that counts as true (anything but false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.
    */
   export function or(...args: any[]): any
 
@@ -762,18 +762,25 @@ declare module "holon" {
   export function atan2(...args: any[]): any
 
   /**
-   * `power(a: Number, b: Number) -> out: Number`
+   * `power(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * a to the power b, as Math.pow(a, b). Produces nothing where JavaScript gives NaN or Infinity (0 to a negative power, a negative number to a fraction).
+   * a to the power b, as Math.pow(a, b). Reached with a side missing, null or not a number, or where JavaScript gives NaN or Infinity, it fails ("cannot raise zero to a negative power").
    */
   export function power(...args: any[]): any
 
   /**
-   * `remainder(a: Number, b: Number) -> out: Number`
+   * `remainder(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * What is left of a after dividing by b, with a's sign: a % b. Dividing by zero produces nothing.
+   * What is left of a after dividing by b, with a's sign: a % b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero").
    */
   export function remainder(...args: any[]): any
+
+  /**
+   * `negate(x: Number, trigger: Any) -> out: Number, failed: Record`
+   *
+   * The number with its sign turned, as JavaScript's -x: -0 for 0. Reached with x missing, null or not a number, it fails ("cannot negate nothing"), where JavaScript would convert.
+   */
+  export function negate(...args: any[]): any
 
   /**
    * `bitwise(a: Number, b: Number) -> out: Number  {op: and}`
@@ -944,9 +951,9 @@ declare module "holon" {
   export function list(...args: any[]): any
 
   /**
-   * `get(list: List<Any>, index: Number) -> out: Any`
+   * `get(list: List<Any>, index: Number, trigger: Any) -> out: Any, failed: Record  {missing: fail}`
    *
-   * The item of a list at index (counting from 0); nothing past its end.
+   * The item of a list at index (counting from 0); nothing past its end. Its missing setting is "nothing" where the text writes xs?.[i], "fail" where it writes xs[i]; on a missing or null list, "fail" fails ("cannot read an item of nothing") and "nothing" gives nothing.
    */
   export function get(...args: any[]): any
 
@@ -1175,9 +1182,9 @@ declare module "holon" {
   export function record(...args: any[]): any
 
   /**
-   * `field(record: Record) -> out: Any  {name: id}`
+   * `field(record: Record, trigger: Any) -> out: Any, failed: Record  {name: id, missing: fail}`
    *
-   * One field of a record, by the name set on the node; nothing when the record hasn't it.
+   * One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is "nothing" where the text writes r?.name, "fail" where it writes r.name; on a missing or null record, "fail" fails ("cannot read \"name\" of nothing") and "nothing" gives nothing.
    */
   export function field(...args: any[]): any
 
@@ -1203,9 +1210,9 @@ declare module "holon" {
   export function keys(...args: any[]): any
 
   /**
-   * `lookup(record: Record, key: Text) -> out: Any`
+   * `lookup(record: Record, key: Text, trigger: Any) -> out: Any, failed: Record  {missing: fail}`
    *
-   * One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there.
+   * One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is "nothing" where the text writes r?.[key], "fail" where it writes r[key]; on a missing or null record, "fail" fails ("cannot read a key of nothing") and "nothing" gives nothing.
    */
   export function lookup(...args: any[]): any
 
@@ -1623,6 +1630,20 @@ declare module "holon" {
   export function has_value(...args: any[]): any
 
   /**
+   * `drop_null(value: Any) -> out: Any`
+   *
+   * Passes value on, or nothing when it is null. So a fallback after it fills the gap: how ?? treats a null as missing, as JavaScript does.
+   */
+  export function drop_null(...args: any[]): any
+
+  /**
+   * `called_on(value: Any, trigger: Any) -> out: Any, failed: Record  {name: method, missing: fail}`
+   *
+   * Passes value on: what a method is called on, the method's name set on the node. Its missing setting is "nothing" where the text writes x?.m(), "fail" where it writes x.m(); on a missing or null value, "fail" fails ("cannot read \"m\" of nothing"), as JavaScript does, and "nothing" gives nothing.
+   */
+  export function called_on(...args: any[]): any
+
+  /**
    * `coalesce(a: Any, b: Any) -> out: Any`
    *
    * Passes a on, or b when a didn't arrive: a fallback that is itself computed, where default's is a fixed value.
@@ -1635,6 +1656,13 @@ declare module "holon" {
    * Whether two values are the same.
    */
   export function equals(...args: any[]): any
+
+  /**
+   * `strict_equals(a: Any, b: Any) -> out: Boolean`
+   *
+   * Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal. Written a === b with two values (neither a literal), it takes its reach and fails there instead ("cannot compare nothing with nothing").
+   */
+  export function strict_equals(...args: any[]): any
 
   /**
    * `fail(message: Text, trigger: Any) -> out: Any, failed: Record`

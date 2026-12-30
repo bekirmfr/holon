@@ -107,10 +107,10 @@ Compiles the flow and prints what it is:
 
 ```
 $ holon check hello-api.holon.ts
-hello-api: 6 nodes, 6 wires
+hello-api: 6 nodes, 7 wires
 a server on :8101
   GET /hello/:name
-unit 3a8f6171f4e6a41b…
+unit 9126e54b5cf64a12…
 it may:
   receive requests
 ```
@@ -249,8 +249,8 @@ deployed: each run's request, tick or action again, through this version. It pri
 answers the same, then each run that differs, and how, or can't be told, and why:
 
 ```
-This version replayed on "price-rules"'s last 3 runs, offline (nothing sent or written): 3 replayed · 2 same · 1 differs
-  run 0  POST /price  differs: its answer
+The new version, replayed on "price-rules"'s last 3 runs, offline (nothing sent or written): 3 replayed · 2 same · 1 differs
+  run 0  POST /price  differs: the answer the new version gives is not the answer the run gave
 ```
 
 A replay runs for 30 seconds at most: the runs it didn't reach by then are counted, `12 not reached
@@ -1036,8 +1036,8 @@ holon verify <export.json | export.json.gz> [--head HEX] [--files DIR] [--data D
 Checks exported runs, offline (an export, or a backup's gzipped one, [`[storage]
 backup`](server.md#the-policy)): the chain, each unit's hash, every run, run again, and that each
 run's state follows from the one before. `--head` checks that a head a witness holds is in the
-export, so no run in the export, from its oldest up to that head, was changed or removed (of runs
-a trimmed log no longer holds, it says nothing). `--files` gives the files runs read whose
+export, so no run in the export, from its oldest up to that head, was changed or removed (it says
+nothing of older runs that were trimmed). `--files` gives the files runs read whose
 texts the export doesn't hold. An export `holon export` wrote is plain and needs no key; one the
 server keeps on disk (a backup's, a removed deployment's records) is sealed under its keys, and
 opens with the `keys.json` of the data folder it came from (`--data`, else this machine's

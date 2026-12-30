@@ -29,6 +29,10 @@
 //! that no line has. Lines lost just before a restart are said by no line, as a crash's are; a
 //! crash that cut a run off after its commit, before its line, leaving the state ahead of the log,
 //! is said by an event as the server starts again (`persist::note_cut_off_runs`).
+//!
+//! Each line names the shape it is written in ([`RECORD_FORMAT`]) and the Holon that wrote it
+//! (`format`, `holon`): `holon verify` runs again only a line in the shape this Holon writes, and
+//! says of any other which Holon checks it (verify.rs, [`Format`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -46,6 +50,65 @@ use crate::{PerformedEntry, SValue};
 
 /// How many entries a deployment keeps when the host doesn't say; older ones drop off the front.
 pub const DEFAULT_KEEP: usize = 500;
+
+/// The shape of the line this Holon writes for a run: what each field says, and how a run's steps
+/// are made again from it. `holon verify` runs again only a line in this shape (verify.rs); of a
+/// line in another, it says which Holon wrote it and that that one checks it. Raised whenever a
+/// line this Holon wrote would no longer check as it did: `tests::kept_records` keeps a record of
+/// each shape and fails, saying so, when the one of this shape stops checking.
+pub(crate) const RECORD_FORMAT: u32 = 1;
+
+/// The shape a run's line is written in ([`RECORD_FORMAT`]): this Holon's for an entry it makes, 0
+/// for a line read back from before lines named it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Format(pub u32);
+
+impl Default for Format {
+    fn default() -> Format {
+        Format(RECORD_FORMAT)
+    }
+}
+
+impl Format {
+    /// A line from before lines named their shape.
+    pub fn none() -> Format {
+        Format(0)
+    }
+
+    fn is_none(&self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether it is the shape this Holon writes and checks.
+    pub fn is_this_holons(&self) -> bool {
+        self.0 == RECORD_FORMAT
+    }
+}
+
+/// The version of the Holon that wrote a run's line: this one's for an entry it makes, empty for a
+/// line read back from before lines named it. Said, not checked: no run again makes it, as none
+/// makes when a run ran.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Writer(pub Cow<'static, str>);
+
+impl Default for Writer {
+    fn default() -> Writer {
+        Writer(Cow::Borrowed(env!("CARGO_PKG_VERSION")))
+    }
+}
+
+impl Writer {
+    /// A line from before lines named their writer.
+    pub fn none() -> Writer {
+        Writer(Cow::Borrowed(""))
+    }
+
+    fn is_none(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 static KEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(DEFAULT_KEEP);
 
@@ -98,6 +161,12 @@ pub struct LogEntry {
     /// Absent when none was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lost_since: Option<u64>,
+    /// The shape its line is written in, and the Holon that wrote it (module docs): absent from a
+    /// line written before lines named them, which reads back as none.
+    #[serde(default = "Format::none", skip_serializing_if = "Format::is_none")]
+    pub format: Format,
+    #[serde(default = "Writer::none", skip_serializing_if = "Writer::is_none")]
+    pub holon: Writer,
     /// The run session it happened in.
     pub session: u32,
     /// When it started, milliseconds since the epoch.
@@ -164,6 +233,21 @@ pub struct LogEntry {
     /// from these instead of the network. Absent when it made none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<LoggedRound>,
+    /// Where each of its limits ran out, for a run one stopped (its `error` says which, in its
+    /// words): the server's account of where, which `holon verify` makes the run stop at again,
+    /// counting none of its steps, fuel, bytes or time, and holds everything before it to
+    /// (owner 2026-12-26, "Yes, in stage 3"). Absent for any other run, and in entries logged
+    /// before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<LoggedStop>,
+    /// Where the server dropped what it did, past a limit it holds a run's writes and sends to once
+    /// the run is over (`firing::past_its_limits`; its `error` says which, in its words), or the
+    /// packs a part that settled waiting settled (with no error: it goes on waiting): which limit,
+    /// and the number it was set to. `holon verify` runs it to its end and drops it again by the
+    /// same check, at the server's own number, or at this one where its deployment or its queue
+    /// sets it (owner 2026-12-27, "Yes, in stage 3"). Absent for any other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<LoggedDrop>,
     /// The run's id (hex; §4.4), recomputable from this entry with `nonce`. Empty for a request
     /// that matched no route (no run).
     pub run_id: String,
@@ -767,6 +851,86 @@ pub struct LoggedExchange {
     pub response: SValue,
     pub start_us: f64,
     pub end_us: f64,
+}
+
+/// Where one of a run's limits ran out ([`holon_host::Stop`]), as its line writes it:
+/// `{"limit": "max_steps", "max": 5000, "round": 0, "after_leaving": [0, 3]}`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct LoggedStop {
+    /// The limit, as a grant names it: `max_steps`, `max_fuel`, `max_memory`, `run_budget_ms`,
+    /// `max_requests`, or the server's `server_max_memory`.
+    pub limit: String,
+    /// The number it was set to, in the unit its name says, on the stop the run's error names
+    /// (whose words say it); absent on another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    /// The round it ran out in.
+    pub round: u32,
+    /// The path of the step last entered, or left, before it ran out, as the round computed:
+    /// one of the two, or neither before the round's first step, or for a stop between rounds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_entering: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_leaving: Option<Vec<u32>>,
+    /// For a stop at a step: how many js and module calls the round had asked fuel for before it
+    /// ran out (for fuel, before the call it ran out on), 0 among them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js_calls: Option<u64>,
+    /// For a stop between rounds: `"before"` the round's calls went out, or `"after"` they were
+    /// answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls: Option<String>,
+}
+
+/// What a run's record keeps of where the server dropped what it did ([`LogEntry::dropped`],
+/// `firing::Past`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoggedDrop {
+    /// The limit, as a grant or the server names it (`firing::Past::limit`).
+    pub limit: String,
+    /// The number it was set to, in the unit its name says, where it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    /// The queue, for one of its messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
+}
+
+impl LoggedStop {
+    pub fn from_host(stop: &holon_host::Stop) -> LoggedStop {
+        let mut logged = LoggedStop { limit: stop.limit.name().to_string(), max: stop.max, round: stop.round, ..LoggedStop::default() };
+        match &stop.at {
+            holon_host::StopAt::Step { after, left, js_calls } => {
+                match left {
+                    false => logged.after_entering = after.clone(),
+                    true => logged.after_leaving = after.clone(),
+                }
+                logged.js_calls = Some(*js_calls);
+            }
+            holon_host::StopAt::BeforeCalls => logged.calls = Some("before".into()),
+            holon_host::StopAt::AfterCalls => logged.calls = Some("after".into()),
+        }
+        logged
+    }
+
+    /// The stop it says, or why it says none: a limit by no name a grant gives, a place said two
+    /// ways, or a stop at a step that doesn't count its calls.
+    pub fn to_host(&self) -> Result<holon_host::Stop, String> {
+        let limit = holon_host::Limit::named(&self.limit).ok_or_else(|| format!("no limit is called {:?}", self.limit))?;
+        let at = match (&self.after_entering, &self.after_leaving, self.calls.as_deref()) {
+            (_, _, Some(_)) if self.after_entering.is_some() || self.after_leaving.is_some() || self.js_calls.is_some() => return Err("it says the run stopped both around its calls and at a step".into()),
+            (_, _, Some("before")) => holon_host::StopAt::BeforeCalls,
+            (_, _, Some("after")) => holon_host::StopAt::AfterCalls,
+            (_, _, Some(calls)) => return Err(format!("it says the run stopped {calls:?} its calls, where it can only be before or after them")),
+            (Some(_), Some(_), None) => return Err("it says the run stopped both after entering a step and after leaving one".into()),
+            (_, _, None) if self.js_calls.is_none() => return Err("it says the run stopped at a step, but not after how many JavaScript and module calls".into()),
+            (after, None, None) => holon_host::StopAt::Step { after: after.clone(), left: false, js_calls: self.js_calls.unwrap_or_default() },
+            (None, after, None) => holon_host::StopAt::Step { after: after.clone(), left: true, js_calls: self.js_calls.unwrap_or_default() },
+        };
+        Ok(holon_host::Stop { limit, round: self.round, at, max: self.max })
+    }
 }
 
 impl LoggedRound {
@@ -3859,6 +4023,8 @@ mod tests {
             seq: 0,
             prev: String::new(),
             lost_since: None,
+            format: Format::default(),
+            holon: Writer::default(),
             session: 1,
             at_ms: 0,
             duration_ms: 0.0,
@@ -3881,6 +4047,8 @@ mod tests {
             uncaught: None,
             timeline: vec![],
             rounds: vec![],
+            stopped: vec![],
+            dropped: None,
             run_id: String::new(),
             nonce: String::new(),
             grant: String::new(),

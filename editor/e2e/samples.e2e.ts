@@ -13,7 +13,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { SAVED_NOT_PLACED } from "../src/savedNotPlaced";
 import { dropWhole, expect, FOLDERS, OWN_PORTS, PORTS, RUN_DIR, SAMPLE_SHIFT, SAMPLES_RS, SERVER, test, WAITS } from "./fixtures";
-import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, marked, expectVerified, expectSaved, notices, replaceText, fitCanvas } from "./helpers";
+import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, marked, expectVerified, expectSaved, notices, replaceText, fitCanvas, bringIntoView } from "./helpers";
 
 const LEDGER_WATCH = "Ledger watch (a Postgres channel as a feed)";
 
@@ -41,7 +41,7 @@ test("shared-key reads the server's secret, which may go only where an admin sai
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).dispatchEvent("click");
   const text = readFileSync(new URL("../../crates/holon-author/samples/shared-key.holon.ts", import.meta.url), "utf8");
   await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace('"host:httpbin.dev"', '"host:postman-echo.com"').replace('"/bearer"', '"/get"'));
-  await fitCanvas(page);
+  await bringIntoView(page, "await httpbin.get", page.locator(".hl-node__secret").filter({ hasText: "postman-echo.com" }));
   await expect(page.locator(".hl-node__secret").filter({ hasText: "postman-echo.com" })).toHaveCount(1);
   await page.locator(".hl-canvas").getByRole("button", { name: /^(deploy|update)/ }).dispatchEvent("click");
   await expect(page.getByText(`the server's secret "ops_api_key" may go only to https://httpbin.dev, and this flow sends it to https://postman-echo.com`)).toBeVisible();
@@ -198,6 +198,7 @@ test("slugs runs its holons, and view mode shows inside one", async ({ page, req
   expect(await answer.json()).toMatchObject({ title: "hello-holon-world", author: "ada-lovelace", receipt: "unsigned" });
   await viewNewestRun(page);
   await nodesLevel(page);
+  await bringIntoView(page, "= publish", page.locator(".react-flow__node", { hasText: "publish" }));
   await page.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   const side = page.getByRole("complementary", { name: "Inspector" });
   await side.getByRole("button", { name: "Node", exact: true }).click();
@@ -234,8 +235,8 @@ test("a run that answered but held a write says, in view mode, what it didn't ma
 test("a holon expands into a canvas of its own, and ungroups in place", async ({ page }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
-  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
+  await bringIntoView(page, "= publish", flow.locator(".react-flow__node", { hasText: "publish" }));
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
   const overlay = page.locator(".hl-overlay");
@@ -245,18 +246,22 @@ test("a holon expands into a canvas of its own, and ungroups in place", async ({
   await expect(overlay.locator(".react-flow__node", { hasText: "inputs" })).toContainText("← slugify");
   await page.keyboard.press("Escape");
   await expect(overlay).toHaveCount(0);
+  await expect(flow.locator('.react-flow__edge[aria-label*=" to collection_put"]')).toHaveCount(0);
   // Ungroup replaces it with its nodes, here.
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "ungroup" }).dispatchEvent("click");
   await expect(flow.locator(".react-flow__node", { hasText: "publish" })).toHaveCount(0);
-  await expect(flow.locator(".react-flow__node", { hasText: "collection_put" })).toHaveCount(1);
+  // Its put is now this flow's, wired to the steps placed beside it. The canvas draws only what is
+  // in view, and since stage 3 the holon's steps are wider (the ties that hold its reads), so the
+  // put itself is just past the view's edge: the wires into it, from the steps in view, say it.
+  await expect(flow.locator('.react-flow__edge[aria-label*=" to collection_put"]').first()).toBeAttached();
 });
 
 test("an edited holon applies as a new version of itself, and the flow runs it", async ({ page, request }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
-  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
+  await bringIntoView(page, "= publish", flow.locator(".react-flow__node", { hasText: "publish" }));
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
   const overlay = page.locator(".hl-overlay");
@@ -285,8 +290,8 @@ test("an edited holon applies as a new version of itself, and the flow runs it",
 test("a port added inside a holon takes its first wire's type, and the flow's node gains it", async ({ page }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
-  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
+  await bringIntoView(page, "= publish", flow.locator(".react-flow__node", { hasText: "publish" }));
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
   const overlay = page.locator(".hl-overlay");
@@ -429,6 +434,8 @@ test("a flow as text: exported as .holon.ts, checked by the command line, import
   const canvas = page.locator(".hl-canvas");
   await canvas.getByRole("button", { name: "text off" }).click();
   await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), `import { action, flow } from "holon"\n\nflow("${name}")\n\nexport const shout = action((input) => input.toUpperCase())\n`);
+  // The action's check of what it is called on (stage 3) comes before it: past the first screen.
+  await bringIntoView(page, "toUpperCase", page.locator(".hl-canvas__flow > .react-flow .react-flow__node", { hasText: "uppercase" }));
   await expect(page.locator(".hl-canvas__flow > .react-flow .react-flow__node", { hasText: "uppercase" })).toHaveCount(1, { timeout: 15_000 });
   await canvas.getByRole("button", { name: "save", exact: true }).dispatchEvent("click");
   await page.locator('[aria-modal="true"] input').fill(name);
@@ -451,7 +458,8 @@ test("a flow as text: exported as .holon.ts, checked by the command line, import
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
   const holon = join(target, "debug", process.platform === "win32" ? "holon.exe" : "holon");
   const checked = execFileSync(holon, ["check", file], { encoding: "utf8" });
-  expect(checked).toContain(`${name}: 3 nodes, 3 wires`);
+  // The action, the method, and the check (stage 3) that what it is called on is there.
+  expect(checked).toContain(`${name}: 5 nodes, 6 wires`);
   expect(checked).toContain("  action shout");
 
   // Imported back: an unsaved tab of its own, with the same node.
@@ -488,7 +496,7 @@ test("ticker's clock ticks beside its routes: its count grows on its own, tick n
   // Its run is logged under its label: view run opens view mode on it, replayed over its block.
   await page.getByRole("button", { name: "view run" }).click();
   await expect(page.locator(".hl-view__bottom")).toContainText(/· action reset · session/);
-  await expect(page.locator(".hl-view__bottom")).toContainText("replay reproduces the run");
+  await expect(page.locator(".hl-view__bottom")).toContainText("the run gives what its record says");
   // Its page runs it too, without opening the flow; its grant lets agents run it.
   await page.goto("/#ticker");
   const actions = page.getByRole("region", { name: "actions" });
@@ -520,7 +528,7 @@ test("shop runs billing's actions: an order calls billing and stores what it ans
   // The shop's run replays exactly, the call answered from its record.
   await request.post(at(shop, "/orders"), { data: { id: `${id}-again`, amount: 7 } });
   await viewNewestRun(page);
-  await expect(page.locator(".hl-view__bottom")).toContainText("replay reproduces the run");
+  await expect(page.locator(".hl-view__bottom")).toContainText("the run gives what its record says");
   await page.locator(".hl-canvas").getByRole("button", { name: "edit", exact: true }).click();
   // Its page names what it may run.
   await page.goto("/#shop");
@@ -682,7 +690,7 @@ test("price-rules: a new version is replayed on its recent runs before it goes l
   const dialog = page.getByRole("dialog");
   const replayed = dialog.getByRole("group", { name: "on recent runs" });
   await expect(replayed.getByLabel("replay summary")).toHaveText("3 replayed · 2 same · 1 differs", { timeout: WAITS.replay });
-  await expect(replayed.locator(".hl-replay__run--differs")).toContainText("its answer");
+  await expect(replayed.locator(".hl-replay__run--differs")).toContainText("is not the answer the run gave");
   await expect(replayed.locator(".hl-replay__run--differs")).toContainText("POST /price");
   // Nothing was sent or changed: the version deployed still answers 72.
   expect(await (await price({ total: 80, member: true })).json()).toEqual({ total: 80, price: 72 });
@@ -704,7 +712,7 @@ test("price-rules: a new version is replayed on its recent runs before it goes l
   await page.getByRole("region", { name: "deploys" }).getByRole("row").filter({ hasText: "price-rules" }).getByRole("link", { name: "review price-rules" }).click();
   const card = page.getByRole("group", { name: "on recent runs" });
   await expect(card.getByLabel("replay summary")).toHaveText(/^\d+ replayed · \d+ same · \d+ differs?/, { timeout: WAITS.replay });
-  await expect(card.locator(".hl-replay__run--differs").first()).toContainText("its answer");
+  await expect(card.locator(".hl-replay__run--differs").first()).toContainText("is not the answer the run gave");
 });
 
 test("live-board's page gets each ticket posted as a pack on its channel, and a reconnect gets the ones it missed", async ({ page, browser, request }) => {
@@ -1201,44 +1209,57 @@ test("guarded-api's token rolls back in Settings once a dry run has said what it
   expect((await versions())[0]).toMatchObject({ version: now + 1, current: true });
 });
 
-test("calc's switch answers the chosen arm or 400 when it has no value, and view mode shows the other arms as not run", async ({ page, request }) => {
+test("calc's switch answers the chosen arm or 400 when what it is sent can't be worked out, and view mode shows the other arms as not run", async ({ page, request }) => {
   await openSample(page, "Calculator (a switch)");
   const port = await deploy(page);
-  // `a / b` has no value when b is 0; an arm not chosen doesn't matter.
+  // A b of 0 is fine for add; the route checks first what the op needs.
   const add = await request.post(`http://127.0.0.1:${port}/calc`, { data: { op: "add", a: 1, b: 0 } });
   expect(add.status()).toBe(200);
   expect(await add.text()).toBe("1");
-  // The chosen arm's absence is the match's: 400, not another arm's value.
+  // A division by zero can't be made: the check before the switch answers 400, no arm runs.
   expect((await request.post(`http://127.0.0.1:${port}/calc`, { data: { op: "div", a: 1, b: 0 } })).status()).toBe(400);
-  // The division ran; the other three arms didn't.
+  const div = await request.post(`http://127.0.0.1:${port}/calc`, { data: { op: "div", a: 1, b: 2 } });
+  expect(div.status()).toBe(200);
+  expect(await div.text()).toBe("0.5");
+  // The division ran; the other four arms didn't.
   await viewNewestRun(page);
   await nodesLevel(page);
-  const skipped = page.locator('.hl-node[data-run="skipped"]');
-  await expect(skipped).toHaveCount(3);
-  for (const leaf of ["add", "subtract", "multiply"]) {
-    await expect(skipped.filter({ has: page.locator(".hl-node__title", { hasText: new RegExp(`^${leaf}\\b`) }) })).toHaveCount(1);
+  // The route's checks come first, so its arms lie past the canvas's first screen, and a flow this
+  // size doesn't fit at the smallest zoom: the text's cursor on each arm brings it into view.
+  await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
+  const text = page.getByRole("region", { name: "Text" });
+  const arm = (leaf: string, run: string) =>
+    page.locator(`.hl-node[data-run="${run}"]`).filter({ has: page.locator(".hl-node__title", { hasText: new RegExp(`^${leaf}\\b`) }) });
+  for (const [leaf, line, run] of [["add", "return a + b", "skipped"], ["subtract", "return a - b", "skipped"], ["multiply", "return a * b", "skipped"], ["negate", "return -a", "skipped"], ["divide", "return a / b", "done"]]) {
+    await text.locator(".cm-line", { hasText: line }).click();
+    await page.keyboard.press("End");
+    await expect(arm(leaf, run)).toHaveCount(1);
   }
-  await skipped.filter({ hasText: "subtract" }).locator(".hl-node__title").click();
-  await expect(page.getByRole("complementary", { name: "Inspector" })).toContainText("not run: the guard after it didn't take this branch");
+  await text.locator(".cm-line", { hasText: "return a - b" }).click();
+  await page.keyboard.press("End");
+  // A calculation can fail, so each case's is held to its case, which the run didn't reach.
+  // Pressed as such: in this view a wire's port can lie over the node's title.
+  await arm("subtract", "skipped").locator(".hl-node__title").dispatchEvent("click");
+  await expect(page.getByRole("complementary", { name: "Inspector" })).toContainText("not run: the run didn't reach it");
 
   // The text shows the run too (docs/L4s/text-graph-link-L4.md): the node picked on the canvas
   // marked, the values of the arms not chosen dimmed (their patterns ran), the values sent
   // beside `a` and `b`, the step marked, and the cursor picks the node under it.
-  await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
-  const text = page.getByRole("region", { name: "Text" });
   await expect.poll(() => marked(text, "mark")).toEqual(["a - b"]);
-  await expect.poll(() => marked(text, "dim")).toEqual(["a + b", "a - b", "a * b"]);
+  // Dimmed too: the check's 400 and the last one, which the run didn't reach, and the case after
+  // the one that matched, which the switch never tests, as JavaScript's doesn't: all of it but its
+  // label (a range across two lines, read as its two pieces).
+  await expect.poll(() => marked(text, "dim")).toEqual(["400", "a + b", "a - b", "a * b", ":", "      return -a", "status(400)"]);
   const values = text.locator(".hl-text__value");
   await expect(values.first()).toHaveText("1");
-  await expect(values.nth(1)).toHaveText("0");
+  await expect(values.nth(1)).toHaveText("2");
   await page.locator(".hl-view__bottom").getByRole("button", { name: "Timeline" }).click();
   await page.getByTitle("step forward one node").click();
   // The run's first node, the route, marked at the step (and picked: the two marks share its range).
   await expect.poll(() => marked(text, "step")).toEqual(['post("/calc"']);
-  // The cursor just after `a / b`, its case's answer before `?? status(400)`.
+  // The cursor just after `a / b`, its case's answer.
   await text.locator(".cm-line", { hasText: "return a / b" }).click();
   await page.keyboard.press("End");
-  for (const _ of " ?? status(400)") await page.keyboard.press("ArrowLeft");
   await expect.poll(() => marked(text, "mark")).toEqual(["a / b"]);
   await expect(page.getByRole("complementary", { name: "Inspector" })).toContainText("divide");
   await page.screenshot({ path: "test-results/text-run.png" });
@@ -1281,8 +1302,8 @@ test("inbox-report reads a file from a bound folder and writes its report to ano
   expect(wrote).not.toContain("| amount |");
   // The run that failed too: run again, it computes what it did, and writes nothing.
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("re-ran 5 runs: each produced what its log entry says");
-  expect(verified).not.toContain("not re-run");
+  expect(verified).toContain("5 runs, run again, did what their records say");
+  expect(verified).not.toContain("Failed to check");
   expectVerified(verified, { calledOut: false });
 });
 
@@ -1324,7 +1345,7 @@ test("log-archive reads the last lines of a log too big to read whole and archiv
   expect(exported).toContain("line 59999 ");
   expect(exported).not.toContain("line 30000 ");
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("re-ran 4 runs: each produced what its log entry says");
+  expect(verified).toContain("4 runs, run again, did what their records say");
   expectVerified(verified, { calledOut: false });
 });
 
@@ -1359,7 +1380,7 @@ test("journal appends to a page in a capped folder, a write past its cap answers
   const out = join(mkdtempSync(join(tmpdir(), "holon-runs-")), "journal.json");
   execFileSync(holon, ["export", "journal", "--server", SERVER, "-o", out], { encoding: "utf8", env });
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("each produced what its log entry says");
+  expect(verified).toMatch(/^  \d+ runs?, run again, did what (?:its record says|their records say)/m);
   expectVerified(verified, { calledOut: false });
 });
 
@@ -1437,7 +1458,7 @@ test("drop-box runs once for a file dropped in its folder, sends it by handle, w
   // A run with no answer to compare has no verdict; its replay still ran the nodes the run ran.
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
   await expect(page.locator(".hl-view__bottom")).toContainText(`new file ${name}`);
-  await expect(page.locator(".hl-view__bottom")).not.toContainText("replay differs from the run");
+  await expect(page.locator(".hl-view__bottom")).not.toContainText("gives something other than its record says");
 
   // Its runs check offline: the file's handle is what arrived, the server's answer what the log says.
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
@@ -1446,7 +1467,7 @@ test("drop-box runs once for a file dropped in its folder, sends it by handle, w
   const out = join(mkdtempSync(join(tmpdir(), "holon-runs-")), "drop-box.json");
   execFileSync(holon, ["export", "drop-box", "--server", SERVER, "-o", out], { encoding: "utf8", env });
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("each produced what its log entry says");
+  expect(verified).toMatch(/^  \d+ runs?, run again, did what (?:its record says|their records say)/m);
   expectVerified(verified, { calledOut: true });
 });
 
@@ -1577,7 +1598,7 @@ test("remittance-mail settles an invoice from an authenticated mail, refuses one
   const out = join(mkdtempSync(join(tmpdir(), "holon-runs-")), "remittance-mail.json");
   execFileSync(holon, ["export", "remittance-mail", "--server", SERVER, "-o", out], { encoding: "utf8", env: { ...process.env, HOLON_TOKEN: adminToken } });
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("each produced what its log entry says");
+  expect(verified).toMatch(/^  \d+ runs?, run again, did what (?:its record says|their records say)/m);
   expectVerified(verified, { calledOut: false });
 
   // The admin's resources show the mailbox, its server without a login, and whose verdict counts.
@@ -1627,12 +1648,12 @@ test("price-feed runs on each event its feed sends, and opens the feed again fro
   await page.locator(".hl-view__bottom").getByText("(on feed prices)").first().click();
   const picked = page.locator(".hl-view__said");
   await expect(picked).toContainText("(on feed prices)");
-  await expect(picked).toContainText("replay reproduces the run");
-  // And the Inspector's Record tab, which said "its version's canvas isn't shown" of a run its
-  // replay couldn't judge, on the version shown.
+  await expect(picked).toContainText("the run gives what its record says");
+  // And the Inspector's Record tab, which said "the canvas does not show the version of the flow
+  // that ran" of a run its replay couldn't judge, on the version shown.
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.getByRole("button", { name: "Record", exact: true }).click();
-  await expect(inspector).toContainText("✓ gives what it recorded");
+  await expect(inspector).toContainText("✓ the run gives what its record says");
 
   // The admin's resources show the feed without its query; permissions, that price-feed listens.
   await page.goto("/");
@@ -1824,7 +1845,7 @@ test("file-audit runs on a csv dropped in the inbox and on a file removed from i
   expect(entries().some((e) => e.endsWith(`-new-audit-${stamp}.txt.json`)), "a .txt dropped in starts nothing").toBe(false);
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
   await expect(page.locator(".hl-view__bottom")).toContainText(`deleted file audit-${stamp}.txt`);
-  await expect(page.locator(".hl-view__bottom")).not.toContainText("replay differs from the run");
+  await expect(page.locator(".hl-view__bottom")).not.toContainText("gives something other than its record says");
 
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
   const holon = join(target, "debug", process.platform === "win32" ? "holon.exe" : "holon");
@@ -1901,9 +1922,9 @@ test("a deployment's runs export from view mode and from holon export, and holon
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
   const holon = join(target, "debug", process.platform === "win32" ? "holon.exe" : "holon");
   const verified = execFileSync(holon, ["verify", file, "--head", head], { encoding: "utf8" });
-  expect(verified).toContain("re-ran 4 runs: each produced what its log entry says");
+  expect(verified).toContain("4 runs, run again, did what their records say");
   // And each began from the balances the one before left (the first, from what no run here left).
-  expect(verified).toContain("state: run 0 began from nothing, as a log's first does; 3 runs began from the state the run before them left");
+  expect(verified).toContain("state: run 0 began from nothing, as a deployment's first run does; 3 runs began from the state the run before them left");
   expect(verified).not.toContain("DOESN'T FOLLOW");
   expect(verified).toMatch(/so no run from \d+ to \d+ was changed or removed$/m);
   expect(verified).not.toContain("older runs were trimmed");
@@ -1913,7 +1934,7 @@ test("a deployment's runs export from view mode and from holon export, and holon
   const out = join(dir, "from-cli.json");
   const exported = execFileSync(holon, ["export", "ledger", "--server", SERVER, "-o", out], { encoding: "utf8", env: { ...process.env, HOLON_TOKEN: adminToken } });
   expect(exported).toContain(`head ${head.slice(0, 12)}`);
-  expect(execFileSync(holon, ["verify", out], { encoding: "utf8" })).toContain("re-ran 4 runs");
+  expect(execFileSync(holon, ["verify", out], { encoding: "utf8" })).toContain("4 runs, run again");
 
   // And as the user running the servers, with no token: from their run files (local.rs). Both
   // test servers run, so it asks which; a port alone picks one.
@@ -1929,7 +1950,7 @@ test("a deployment's runs export from view mode and from holon export, and holon
   expect(asMe).toMatch(new RegExp(` and its \\d+ events?, head ${head.slice(0, 12)}`));
   expect(asMe).toContain(`holon verify ${mine}`);
   const checked = execFileSync(holon, ["verify", mine], { encoding: "utf8" });
-  expect(checked).toContain("re-ran 4 runs");
+  expect(checked).toContain("4 runs, run again");
   expect(checked).toMatch(/events: \d+, chain unbroken from the first/);
 
   // The balances the first posting left put back, and one more: it began from what was put back.
@@ -1940,14 +1961,14 @@ test("a deployment's runs export from view mode and from holon export, and holon
   expect(((await posted.json()) as { balance: number }).balance).toBe(6);
   const again = join(dir, "restored.json");
   execFileSync(holon, ["export", "ledger", "--server", SERVER, "-o", again], { encoding: "utf8", env: { ...process.env, HOLON_TOKEN: adminToken } });
-  // That run is the newest, and it wrote a collection: no run here began from the state it left,
+  // That run is the newest, and it wrote a collection: no run in the export began from the state it left,
   // so what it left isn't checked. Verify says so, and ends 3 (R26): nothing fails, and a script
   // reading the exit code doesn't take it as checked.
   const restored = spawnSync(holon, ["verify", again], { encoding: "utf8" });
   expect(restored.status).toBe(3);
-  expect(restored.stdout).toContain("(1 of them after a restore, from the state it put back)");
-  expect(restored.stdout).toMatch(/^  state not checked \(1 run: \d+\), what it left: it wrote a collection, and no run here began from the state it left$/m);
-  expect(restored.stdout.trim().split("\n").pop()).toBe("INCOMPLETE: nothing here fails, but not every run's state was checked (said above)");
+  expect(restored.stdout).toContain("(1 of them began after a restore, from the state the restore put back)");
+  expect(restored.stdout).toMatch(/^  Failed to check what run \d+ left: it wrote a collection, and no run in the export began from the state it left$/m);
+  expect(restored.stdout.trim().split("\n").pop()).toBe("INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)");
 });
 
 test("site serves a built app from its folder: a deep link opens its page, its files as they are, a cached copy a 304, a missing asset a 404", async ({ page, request }) => {

@@ -49,9 +49,11 @@ pub(super) struct Debt {
 // line fails as step A's list methods do (core's `json_out`, through `Did::failure`).
 /// New in the list grid (2026-11-22): a fold stops calling its function once the result so far
 /// is nothing.
+// Stage 3 step 6 (decision 8): a sum that can't be made fails, so the text and the handle added
+// fail at the first item, where they gave nothing; the fold stops there all the same.
 pub(super) const A_FOLD_STOPS_AT_NOTHING: Debt = Debt {
-    name: "a fold stops at a result that is nothing",
-    says: "a reduce whose function gives nothing for an item (text and a start's handle added) makes no start for the items after it, where JavaScript goes on (its sum is a text)",
+    name: "a fold stops at a start's handle",
+    says: "a reduce whose function adds a start's handle to a text (a handle is nothing in a flow, and a sum with nothing fails) fails at the first item, after its one start, where JavaScript goes on (its sum is a text)",
 };
 // R173 (a list's function starts where the run doesn't go) was struck by C3: the list call takes
 // a trigger, tied as any step that does something.
@@ -102,8 +104,23 @@ pub(super) const A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD: Debt = Debt {
 // other handler's too, and a function's failure ends its caller (rows 24 to 27). Since S2 3
 // (2026-11-27) a list method's function too, through the method (row 16).
 
+/// Found in stage 3 step 4 (2026-12-19), older than it: a key written above an `if` and again in
+/// it is written once, where its value is last settled (ts.rs `update_write`), so that one write
+/// is tied past the `if`'s test. A test that fails (`req.json.c` where the body isn't JSON, since
+/// stage 3 step 4; a parse before it) ends the run before the write, where JavaScript has made the
+/// first write above the `if`. The one write's value is chosen by the test, so where the test fails
+/// it has none, and a write of no value is not made: what the joined value is there, not where a
+/// step is reached (its sites read as their paths say). Since stage 3 step 5 a comparison that
+/// can't be made fails too (`req.json.n > 10` on a text `n`), where JavaScript compares. Where a
+/// joined write is tied, and what it holds past a failing test, is the owner's to place.
+pub(super) const A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE: Debt = Debt {
+    name: "a write above an if whose test fails is not made",
+    says: "state.k written above an if and again inside it is one write, tied past the if's test, so a test that fails (req.json.c where the body isn't JSON) ends the run with nothing written, where JavaScript has written the first value",
+};
+
 /// Every debt of the table, each to be struck when no row differs under it.
 pub(super) const DEBTS: &[&Debt] = &[
+    &A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE,
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
     &A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE,
@@ -119,17 +136,14 @@ enum Today {
     /// be refused by the round trip and deployed by the reader alone; none is now, and a row the
     /// round trip refuses fails.)
     Differs(&'static Debt, &'static str),
-    /// Waiting for the owner: the flow is left doing these marks, as it did before the question
-    /// was asked, until it is decided whether this is a difference at all. A row that starts doing
-    /// what JavaScript does, or anything else, fails, to be turned to its answer.
-    WaitsForTheOwner(&'static str, &'static str),
 }
 
-/// The owner's open question, asked with C7 (2026-11-25): in a `try`, does a request, a start or a
-/// send written on its own line, its value not bound, run the catch when it itself fails (a host
-/// that refuses the connection), as JavaScript's `await fetch(…)` throws there? Left as before C7:
-/// such a line is no line that may fail, and the catch doesn't run.
-pub(super) const OWN_LINE_FAILURE_RUNS_THE_CATCH: &str = "does a request, start or send on its own line that fails run the catch";
+// The owner's question asked with C7 (2026-11-25), whether a request written on its own line in a
+// `try`, its value not bound, runs the catch when it fails (a host that refuses the connection),
+// as JavaScript's `await fetch(…)` throws there, was answered "Yes, run the catch" and built by
+// stage 3 step 4c: a request is a step that can fail, and a `try`'s catch runs where a step in it
+// failed. (A start and a send fail nowhere: core's `START_FAILS` is empty, and a send isn't a call
+// that answers.) Its row does as JavaScript does; while it waited, a row could wait for the owner.
 
 /// One row: a plain name, the short text (its route `POST /go`), the request, whether the answer
 /// is compared, what JavaScript does, how it stands today, and the long form with what JavaScript
@@ -396,7 +410,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"a":"a","b":"b"}"#,
             answer: true,
             javascript: "answers \"end\"; starts ping, ping; writes pinged = 1, pinged = 2",
-            today: Today::Differs(&A_FOLD_STOPS_AT_NOTHING, "answers \"end\"; starts ping; writes pinged = 1"),
+            today: Today::Differs(&A_FOLD_STOPS_AT_NOTHING, "answers 500; starts ping; writes pinged = 1"),
             long: None,
         },
         Row {
@@ -426,13 +440,15 @@ fn rows() -> Vec<Row> {
             today: Today::AsJavascript,
             long: None,
         },
+        // The body read with `?.`, so that the request is the line that fails: a `try`'s catch
+        // runs where a step in it failed, the request's too (stage 3 step 4c).
         Row {
             name: "a request on its own line, in a try, to a host that refuses it",
-            text: "import { flow, route } from \"holon\"\nimport api from \"host:@REFUSED@\"\n\nflow(\"reached-23\", { deployment: { port: 19634 } })\n\nroute.post(\"/go\", async (req) => {\n  try {\n    await api.post(\"/hit\", { body: req.json.a })\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport api from \"host:@REFUSED@\"\n\nflow(\"reached-23\", { deployment: { port: 19634 } })\n\nroute.post(\"/go\", async (req) => {\n  try {\n    await api.post(\"/hit\", { body: req.json?.a })\n    const parsed = JSON.parse(req.json?.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
             request: r#"{"a":"x","text":"{}"}"#,
             answer: true,
             javascript: "answers \"bad\"",
-            today: Today::WaitsForTheOwner(OWN_LINE_FAILURE_RUNS_THE_CATCH, "answers \"end\""),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -675,6 +691,27 @@ fn rows() -> Vec<Row> {
             today: Today::AsJavascript,
             long: None,
         },
+        Row {
+            name: "a key written above an if whose test fails",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-53\", { deployment: { port: 19694 } })\n\nroute.post(\"/go\", (req) => {\n  state.k = \"two\"\n  if (req.json.c) {\n    state.k = \"one\"\n  }\n  return \"end\"\n})\n",
+            request: "not json",
+            answer: true,
+            javascript: "answers 500; writes k = \"two\"",
+            today: Today::Differs(&A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE, "answers 500"),
+            long: None,
+        },
+        // Stage 3 step 7: before it, an item whose function gave nothing stopped the method there,
+        // as if JavaScript's callback had thrown, so `w = 2` wasn't written. Where JavaScript
+        // throws the step fails now, and nothing is its `undefined`, past which it goes on.
+        Row {
+            name: "a list's function that writes, an item's answer missing",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-54\", { deployment: { port: 19696 } })\n\nfunction keep(x) {\n  state.w = x.n\n  return x.maybe\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].map((x) => keep(x))\n  return \"end\"\n})\n",
+            request: r#"{"a":{"n":1},"b":{"n":2,"maybe":2}}"#,
+            answer: true,
+            javascript: "answers \"end\"; writes w = 1, w = 2",
+            today: Today::AsJavascript,
+            long: None,
+        },
     ]
 }
 
@@ -780,11 +817,6 @@ fn the_debts_of_reached_each_differ_as_recorded() {
                     wrong.push(format!("{}: differs another way than \"{}\" records: recorded {recorded:?}, the flow {did:?}, JavaScript {:?}", row.name, debt.name, row.javascript));
                 }
             }
-            Today::WaitsForTheOwner(question, recorded) => {
-                if did != recorded {
-                    wrong.push(format!("{}: left as it was while the owner decides \"{question}\", it now does {did:?} (recorded {recorded:?}, JavaScript {:?})", row.name, row.javascript));
-                }
-            }
         }
         if let Some((long, javascript)) = row.long {
             let long = long.replace("@PING@", PING);
@@ -805,15 +837,16 @@ fn the_debts_of_reached_each_differ_as_recorded() {
 /// What `state.k` holds after a route that writes it, then writes it again in an `if` on each
 /// condition of the grid, for each of the grid's requests: as JavaScript leaves it, and as a flow
 /// reads it (the grid's rule for a condition that isn't there: neither branch). Per condition, per
-/// request: (JavaScript's, as a flow reads it).
+/// request: (JavaScript's, as a flow reads it). A handler that threw says so, and what it wrote
+/// before it threw (`threw "two"`): that stands, as JavaScript's does (S2 2f).
 fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
     use super::semantics::{neither, AS_A_FLOW_READS, CONDITIONS, REQUESTS};
     let names = "state, notes, check";
     let made: Vec<String> = CONDITIONS
         .iter()
-        .map(|(written, read, _)| {
+        .map(|(written, read)| {
             let read = neither(&format!("state.k = \"two\"\nif ({read}) {{\nstate.k = \"one\"\n}}"));
-            format!("[({{ {names} }}) => (req) => {{\nstate.k = \"two\"\nif ({written}) {{\nstate.k = \"one\"\n}}\n}}, ({{ {names} }}) => (req) => {{\nconst J = req.json ?? {{}};\nlet IFC;\n{read}\n}}]")
+            format!("[({{ {names} }}) => (req) => {{\nstate.k = \"two\"\nif ({written}) {{\nstate.k = \"one\"\n}}\n}}, ({{ {names} }}) => (req) => {{\nconst J = req.json;\nlet IFC;\n{read}\n}}]")
         })
         .collect();
     let source = format!(
@@ -825,7 +858,7 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
   const run = (make, req) => {{
     const state = {{}};
     const env = {{ state, notes: new Proxy({{}}, {{ get: () => undefined }}), check: (x) => x === "a" }};
-    try {{ make(env)(req) }} catch (e) {{ return "threw" }}
+    try {{ make(env)(req) }} catch (e) {{ return "threw " + (state.k === undefined ? "none" : JSON.stringify(state.k)) }}
     return state.k === undefined ? "none" : JSON.stringify(state.k);
   }};
   return handlers.map(([written, read]) => requests.map((req) => [run(written, req), run(read, req)]));
@@ -860,8 +893,11 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
 /// **Guards:** one state key written before an `if` and again inside it (`state.k = "two"`, then
 /// `state.k = "one"` in the `if`) holds what JavaScript leaves in it, or what the flow's own rule
 /// for a condition that isn't there leaves (neither branch, so "two"), for every condition form of
-/// the grid and every request of it. No debt is owed here: the reading that the `if` undoes the
-/// write above it (K) was run on 0.1.0-rc.37 and didn't hold.
+/// the grid and every request of it. The reading that the `if` undoes the write above it (K) was
+/// run on 0.1.0-rc.37 and didn't hold. Where the test fails (a body that isn't JSON, since stage 3
+/// step 4, as JavaScript's throws; a comparison that can't be made, since step 5, by the flow's
+/// own rule, `"50" > 10`), the run fails, but nothing is written: owed under
+/// [`A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE`].
 ///
 /// **Why:** a state write's condition lives in its value; the two writes are one key, joined after
 /// the `if`. A join that took "not entered" for "nothing" would lose the "two".
@@ -873,13 +909,13 @@ fn one_key_written_before_an_if_and_inside_it_holds_its_value() {
     use super::semantics::{CONDITIONS, REQUESTS};
     let state = claims_state("");
     let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"one-key\", { deployment: { port: 19640 } })\n\nfunction check(x) {\n  return x === \"a\"\n}\n".to_string();
-    for (i, (condition, _, _)) in CONDITIONS.iter().enumerate() {
+    for (i, (condition, _)) in CONDITIONS.iter().enumerate() {
         text.push_str(&format!("\nroute.post(\"/k{i}\", (req) => {{\n  state.k = \"two\"\n  if ({condition}) {{\n    state.k = \"one\"\n  }}\n  return \"end\"\n}})\n"));
     }
     let slug = deploy_plain_text(&state, &text);
     let javascript = one_key_in_javascript();
-    let (mut as_javascript, mut by_rule, mut wrong) = (0, 0, Vec::new());
-    for (i, ((condition, _, _), said)) in CONDITIONS.iter().zip(&javascript).enumerate() {
+    let (mut as_javascript, mut by_rule, mut owed, mut wrong) = (0, 0, 0, Vec::new());
+    for (i, ((condition, _), said)) in CONDITIONS.iter().zip(&javascript).enumerate() {
         for (request, (written, read)) in REQUESTS.iter().zip(said) {
             let before = log_entries(&state, &slug).iter().filter_map(|e| e["seq"].as_u64()).max();
             data_call(&state, &slug, "POST", &format!("/k{i}"), request);
@@ -887,16 +923,25 @@ fn one_key_written_before_an_if_and_inside_it_holds_its_value() {
             let ran = entries.iter().find(|e| before.is_none_or(|b| e["seq"].as_u64().is_some_and(|s| s > b))).expect("the run's entry");
             let wrote: Vec<String> = ran["performed"].as_array().into_iter().flatten().filter(|p| p["capability"] == "StateWrite(\"k\")").map(|p| shown(&p["payload"])).collect();
             let did = wrote.last().cloned().unwrap_or_else(|| "none".to_string());
-            if did == *written {
+            // A run that threw is a failed one, and keeps what it wrote before it threw.
+            let failed = ran["uncaught"].is_string() || ran["error"].is_string() || ran["status"].as_u64() == Some(500);
+            let alike = |m: &str| match m.strip_prefix("threw ") {
+                Some(kept) => failed && did == kept,
+                None => !failed && did == m,
+            };
+            if alike(written) {
                 as_javascript += 1;
-            } else if did == *read {
+            } else if alike(read) {
                 by_rule += 1;
+            } else if failed && did == "none" && (written.starts_with("threw ") || read.starts_with("threw ")) {
+                owed += 1;
             } else {
+                let did = if failed { format!("threw {did}") } else { did };
                 wrong.push(format!("{condition} | {request} | JavaScript {written}, as a flow reads it {read}, the flow {did}"));
             }
         }
     }
-    println!("one key: {as_javascript} as JavaScript, {by_rule} by the flow's own rule");
+    println!("one key: {as_javascript} as JavaScript, {by_rule} by the flow's own rule, {owed} owed under \"{}\"", A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE.name);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(as_javascript > by_rule, "{as_javascript} as JavaScript, {by_rule} by rule");
 }
@@ -1048,6 +1093,121 @@ fn a_try_keeps_the_last_value_reached_as_javascript_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The `try`s with a `finally` and no catch whose `finally` holds a step that can fail, each the
+/// body of a route, by name: a parse of the body in the block, a decoding of the query's `q` in the
+/// `finally`; the second with a write past the block's parse, one above the `finally`'s decoding,
+/// and one below the `try`.
+const FINALLY_FORMS: &[(&str, &str)] = &[
+    ("the finally's step alone", "let p\n  let q\n  try {\n    p = JSON.parse(req.body)\n  } finally {\n    q = decodeURIComponent(req.query.q)\n  }\n  return { p, q }"),
+    (
+        "writes in the block, in the finally and below the try",
+        "let p\n  let q\n  try {\n    p = JSON.parse(req.body)\n    state.k = \"block\"\n  } finally {\n    state.fin = \"ran\"\n    q = decodeURIComponent(req.query.q)\n  }\n  state.after = q\n  return { p, q }",
+    ),
+];
+
+/// Each request: its body and its query's `q` as the handler reads it (sent encoded). Neither step
+/// fails, the block's, the `finally`'s, and both.
+const FINALLY_REQUESTS: &[(&str, &str)] = &[(r#"{"a":1}"#, "x%20y"), ("{bad", "x%20y"), (r#"{"a":1}"#, "%E0%A4%A"), ("{bad", "%E0%A4%A")];
+
+/// What JavaScript does with each form on each request: its answer (500 and which step failed,
+/// `parse` or `decode`, where it throws), then each write it made, in order of keys.
+fn finally_in_javascript() -> Vec<Vec<String>> {
+    let made: Vec<String> = FINALLY_FORMS.iter().map(|(_, body)| format!("({{ state }}) => (req) => {{\n  {body}\n}}")).collect();
+    let source = format!(
+        r#"(requests) => {{
+  const forms = [
+{}
+  ];
+  const run = (make, req) => {{
+    const fx = [];
+    const state = new Proxy({{}}, {{ set: (t, k, v) => {{ fx.push("writes " + k + " = " + (typeof v === "string" ? JSON.stringify(v) : String(v))); t[k] = v; return true }} }});
+    let said;
+    try {{
+      said = "answers " + JSON.stringify(make({{ state }})(req));
+    }} catch (e) {{
+      said = "answers 500 " + (e instanceof SyntaxError ? "parse" : e instanceof URIError ? "decode" : e.name);
+    }}
+    return [said, ...fx.sort()].join("; ");
+  }};
+  return forms.map((make) => requests.map((req) => run(make, req)));
+}}"#,
+        made.join(",\n")
+    );
+    let requests: Vec<Value> = FINALLY_REQUESTS
+        .iter()
+        .map(|(body, q)| {
+            let decoded = Value::Text(q.to_string());
+            Value::Record(BTreeMap::from([("body".to_string(), Value::Text(body.to_string())), ("query".to_string(), Value::Record(BTreeMap::from([("q".to_string(), decoded)])))]))
+        })
+        .collect();
+    let limits = holon_core::ModuleLimits { fuel: 1_000_000_000, memory: 64 << 20 };
+    let outs = holon_module::shared().run(holon_module::JS_ENGINE, &limits, &[Some(Value::Text(source)), Some(Value::List(vec![Value::List(requests)]))]).unwrap();
+    let Some(Value::Record(answer)) = outs.into_iter().next().flatten() else { panic!("the engine answers a record") };
+    let Some(Value::List(per_form)) = answer.get("value") else { panic!("JavaScript failed: {answer:?}") };
+    let list = |v: &Value| match v {
+        Value::List(items) => items.clone(),
+        other => panic!("{other:?}"),
+    };
+    per_form.iter().map(|per| list(per).iter().map(|v| if let Value::Text(t) = v { t.clone() } else { panic!("{v:?}") }).collect()).collect()
+}
+
+/// **Guards:** a `try` with a `finally` and no catch whose `finally` holds a step that can fail
+/// runs as JavaScript runs it: the `finally` runs whether or not the block failed, its lines in
+/// order, and where both failed the `finally`'s failure is the one that goes on (a route answers
+/// 500 with its words); what each did above its failing line is kept, and nothing below the `try`
+/// runs. For a step alone in the `finally` and for writes in the block, the `finally` and below,
+/// on a request where neither fails, the block's step, the `finally`'s, and both.
+///
+/// **Why:** stage 3 step 4f (2026-12-21). Before it a step that can fail in a `finally` read as
+/// another flow (its lines past the steps above the `try` alone, the block's failure the one that
+/// went on), and its text was refused as written back; a canvas whose step a person moved onto
+/// what stands above a failure (remittance-mail's map) is written as such a `try`.
+///
+/// **If it fails:** the line names the form, the request, and what JavaScript and the flow did.
+#[test]
+fn a_finally_that_fails_runs_as_javascript() {
+    let javascript = finally_in_javascript();
+    let state = claims_state("");
+    let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"finally-fails\", { deployment: { port: 19695 } })\n".to_string();
+    for (i, (_, body)) in FINALLY_FORMS.iter().enumerate() {
+        text.push_str(&format!("\nroute.post(\"/f{i}\", (req) => {{\n  {body}\n}})\n"));
+    }
+    if let Err(e) = holon_author::lang::compile(&text) {
+        panic!("the forms' flow is refused: {e}\n{text}");
+    }
+    let slug = deploy_plain_text(&state, &text);
+    let mut wrong = Vec::new();
+    for (i, ((name, _), said)) in FINALLY_FORMS.iter().zip(&javascript).enumerate() {
+        for ((body, q), js) in FINALLY_REQUESTS.iter().zip(said) {
+            let before = log_entries(&state, &slug).iter().filter_map(|e| e["seq"].as_u64()).max();
+            let (status, answer, _) = data_call(&state, &slug, "POST", &format!("/f{i}?q={}", q.replace('%', "%25")), body);
+            let entries = log_entries(&state, &slug);
+            let ran = entries.iter().find(|e| before.is_none_or(|b| e["seq"].as_u64().is_some_and(|s| s > b))).expect("the run's entry");
+            let said = if status == 200 {
+                format!("answers {}", serde_json::from_str::<serde_json::Value>(&answer).map_or(answer.clone(), |v| v.to_string()))
+            } else if answer.contains("JSON.parse") {
+                format!("answers {status} parse")
+            } else if answer.contains("URI malformed") {
+                format!("answers {status} decode")
+            } else {
+                format!("answers {status} {answer}")
+            };
+            let mut wrote: Vec<String> = Vec::new();
+            for p in ran["performed"].as_array().into_iter().flatten() {
+                let capability = p["capability"].as_str().unwrap_or("");
+                let Some(key) = capability.strip_prefix("StateWrite(\"").and_then(|k| k.strip_suffix("\")")) else { panic!("an effect the forms don't make: {capability}") };
+                wrote.push(format!("writes {key} = {}", shown(&p["payload"])));
+            }
+            wrote.sort();
+            let did = std::iter::once(said).chain(wrote).collect::<Vec<_>>().join("; ");
+            if did != *js {
+                wrong.push(format!("{name} | {body} ?q={q} | JavaScript {js:?}, the flow {did:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A canvas's shape the text can't write, owed by name (S2 step 2a, 2026-11-25): past a step that
 /// can fail outside a `try`, the lines below are reached only where it didn't fail, and the text
 /// says that by line order alone. A doing step the canvas ties beside such a step (made whether or
@@ -1131,7 +1291,11 @@ fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
             Ok(written) => panic!("{name}: written, where no text makes it:\n{written}"),
         }
     }
-    let text = format!("{head}route.post(\"/go\", (req) => {{\n  const p = JSON.parse(req.json.text)\n  audit.send({{ after: 1 }})\n  return \"end\"\n}})\n");
+    // The parse reads the body itself, no read of a part before it: `JSON.parse(req.json.text)`
+    // holds a read that can fail too (stage 3 step 4), and its send moved beside the parse alone
+    // is the text `const t = req.json.text` above the `try`, which the printer, writing the read
+    // inline, doesn't find yet (refused, as printer_ends lists such canvases).
+    let text = format!("{head}route.post(\"/go\", (req) => {{\n  const p = JSON.parse(req.body)\n  audit.send({{ after: 1 }})\n  return \"end\"\n}})\n");
     // The send tied where the parse is, the request: made whether or not the parse fails.
     let (l, canvas) = rewired(&text, &[("channel_send", 0, "json_parse", 0)]);
     let written = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).unwrap_or_else(|e| panic!("refused: {e}"));
@@ -1146,8 +1310,8 @@ fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
     let state = claims_state("");
     let (host, _hits) = counting_server();
     let slug = deploy_text(&state, &written, &host);
-    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{bad"}"#, true), "answers 500; sends audit");
-    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{}"}"#, true), "answers \"end\"; sends audit");
+    assert_eq!(marks_of(&state, &slug, "/go", "{bad", true), "answers 500; sends audit");
+    assert_eq!(marks_of(&state, &slug, "/go", "{}", true), "answers \"end\"; sends audit");
 }
 
 /// The ways a text places a value in a branch, the step there written `@A@` and what the other
@@ -1360,6 +1524,7 @@ const COLUMNS: &[(&str, Column)] = &[
     (A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE.name, Column::Value),
     (A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE.name, Column::Value),
     (A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD.name, Column::Value),
+    (A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE.name, Column::Value),
 ];
 
 /// The rows whose difference site runs don't read yet, by name, and why. The list only shrinks:
@@ -1452,8 +1617,6 @@ fn every_site_is_reached_as_its_row_says() {
         let all: Vec<String> = reached.clone();
         let not_yet = NOT_READ_YET.iter().find(|(n, _)| *n == row.name);
         match (&row.today, not_yet) {
-            // What its sites say waits on the owner's answer, as the row does.
-            (Today::WaitsForTheOwner(..), _) => {}
             (Today::AsJavascript, _) => {
                 if !all.is_empty() {
                     wrong.push(format!("{} reads as JavaScript, its sites differ: {}", row.name, all.join("; ")));

@@ -48,10 +48,10 @@ then reads the flow: it completes `route.post` and a host's `get`, shows a leaf'
 hover, and marks a misspelled method or option, a path without its `/`, a duration without its
 unit, an import source Holon hasn't, and a request read before it is awaited. A value is `any` to
 it, as Holon's absence goes through `.`. Where the two disagree, Holon's compiler decides. One
-place they always do: TypeScript calls the right side of `{ total } ?? status(400)` or
-`a / b ?? status(400)` unreachable ("the left operand is never nullish"), as in JavaScript a record
-or a quotient is never `undefined`. In Holon a record with a field that has no value has none, and
-so does a division by zero, so that `??` is reached; no setting tells TypeScript so.
+place they always do: TypeScript calls the right side of `{ total } ?? status(400)` unreachable
+("the left operand is never nullish"), as in JavaScript a record is never `undefined`. In Holon a
+record with a field that has no value has none, so that `??` is reached; no setting tells
+TypeScript so.
 
 `holon fmt` lays a file out as Prettier does, at 100 columns and without semicolons, keeping its
 comments and blank lines, `js()` bodies included. It keeps the parentheses Prettier would take out
@@ -177,7 +177,8 @@ handler; functions and top-level `const`s are visible to the whole file.
 mistake says to import what it uses. `JSON`, `Object`'s record functions, `Math`, `Number`,
 `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `structuredClone` and `Date` in UTC are there, as
 the leaves that do them (see [Numbers](#numbers), [Records](#records) and [Dates](#dates)). `NaN`
-and `Infinity` aren't values: where JavaScript gives one, a leaf gives no value.
+and `Infinity` aren't values: where JavaScript gives one, a leaf gives no value, and a calculation
+fails.
 
 | Literal | Examples | Notes |
 |---|---|---|
@@ -185,7 +186,7 @@ and `Infinity` aren't values: where JavaScript gives one, a leaf gives no value.
 | Text | `"hello"`, `'line\n'`, `` `Hello, ${name}` `` | `${expr}` puts a value in |
 | Duration | `"10s"`, `"5m"`, `"2h"`, `"1d"` | a text, where one is asked for: `every("10s", …)`, `expires: "1d"`, a `_ms` limit |
 | Boolean | `true`, `false` | |
-| No value | `undefined` | as a branch, `c ? a : undefined`, and in `x !== undefined` |
+| No value | `undefined` | as a branch, `c ? a : undefined`, and in `x === undefined` and `x !== undefined` |
 | Record | `{ title: t, "content-type": "text/html" }`, `{ title }` | a key that isn't a plain word is quoted; `{ title }` is `{ title: title }` |
 | Record, extended | `{ ...base, extra: v }` | `base`'s fields, plus or replacing `extra`; one base, first |
 | List | `[a, b, c]`, `[]`, `[...xs, x]` | |
@@ -199,16 +200,16 @@ and a record or list is written as JSON.
 |---|---|
 | `const name = expr` | Binds a name. |
 | `let name = expr`, `name = expr` | A name that may be bound again: each assignment is a new value, and where branches assign it, the value is the branch taken's. `var` is read as `let`. |
-| `n++`, `n += 2`, `n %= 3`, `x ??= y` | An assignment of `n + 1`, `n + 2`, `n % 3`, `x ?? y`; each of TypeScript's compound operators the same way. `++` and `--` count from 0 where `n` has no value yet, so `state.hits++` starts a count. A state key changed twice in a run is refused: it reads as the run began. |
+| `n++`, `n += 2`, `n %= 3`, `x ??= y` | An assignment of `n + 1`, `n + 2`, `n % 3`, `x ?? y`; each of TypeScript's compound operators the same way. `++` and `--` count from 0 where `n` has no value yet or is `null`, so `state.hits++` starts a count. A state key changed twice in a run is refused: it reads as the run began. |
 | `const { a, b } = r`, `const [x, y] = xs` | Destructuring: a field each, an index each; `{ a = 1 }` takes a default, `[first, ...rest]` the head and the tail. |
 | `state.key = expr` | Writes the flow's state under `key` when the run finishes. |
 | `coll[key] = expr` | Writes an item of a collection (or a file of a folder) when the run finishes. |
 | `delete coll[key]` | Deletes an item (or a file) when the run finishes. |
 | `if (c) …; else …` | Chooses: writes in a branch happen only when it is taken, and writes to one key in both branches are one write. Where `c` has no value, neither branch runs, and if one of them returns, nothing after the `if` does (see [Expressions](#expressions)). |
-| `if (x !== undefined) { … }` | Its writes and calls tied to `x` (see [What a handler holds](#what-a-handler-holds)). |
+| `if (x !== undefined) { … }` | Its writes and calls tied to `x` (see [What a handler holds](#what-a-handler-holds)). With an `else`, or a `return` inside, it is an `if` like any, on whether `x` has a value. |
 | `switch (s) { case …: … }` | Chooses by value (see below). |
 | `try { … } catch { … } finally { … }` | Runs the catch block where something in the try block failed, and the `finally` block either way (see below). |
-| `throw new Error(message)` | A failure: nothing, its message in the run's log (see below). |
+| `throw new Error(message)` | A failure: a `try` around it catches it; outside one the handler ends there, and a route answers 500 with the message (see below). |
 | `return …` | What a route or an action answers (see [Routes](#routes)). |
 | `expr` | An effect, such as `notes.put(k, v)` or an `await api.post(…)` whose answer isn't used: a call is made for what it does, read or not. |
 
@@ -243,12 +244,14 @@ route.post("/size", (req) => {
 ```
 
 The first case equal to the subject is chosen, and only its body runs. If the chosen case has no
-value, the `switch` has none: it never falls through to another case. With no case equal and no
-`default`, or with the subject absent, the `switch` has no value.
+value, the `switch` has none: it never falls through to another case. A case is compared as `===`
+compares, so a subject with no value equals no case, and the `default` runs, as in JavaScript.
+With no case equal and no `default`, the `switch` has no value.
 
-**`try`, `catch` and `throw`.** A failure is a value that didn't arrive (see
-[How a flow runs](#how-a-flow-runs)), and `throw new Error(message)` makes one: nothing, with the
-message in the run's log. The try block succeeds when every value it makes arrives, and
+**`try`, `catch` and `throw`.** A step can fail: a `JSON.parse` of what isn't JSON, a request
+that got no answer, a read of a field of nothing or of `null` (`a.b`, and a method, `a.trim()`), a
+comparison or a calculation that can't be made (`"21" >= 18`, `price * qty` with no `qty`), and
+`throw new Error(message)`, which fails with its message, kept in the run's log too. The try block succeeds where no step in it failed, and
 otherwise the catch block runs. As in JavaScript, the block stops at the line that failed: what it
 did above that line (a write, a send, a request) is done and kept, what is below it isn't, and the
 catch, and what follows the `try`, see each name as the block last set it. `finally` runs either
@@ -262,6 +265,7 @@ import state from "state"
 flow("try-example", { deployment: { port: 8208 } })
 
 function checked(note) {
+  if (typeof note.id !== "string") throw new Error("a note has an id")
   if (note.text === "") throw new Error("a note has some text")
   return note
 }
@@ -279,18 +283,17 @@ route.post("/notes", (req) => {
 })
 ```
 
-A body that isn't JSON, a note with empty text and a note without an `id` each answer 400, and no
-note is kept; every request counts. A throw nothing catches ends the handler with nothing: a route
-answers 404, or what its `?? status(…)` says, and a function gives nothing to its caller. Where
+A body that isn't JSON, a note without an `id` and a note with empty text each answer 400, and no
+note is kept; every request counts. A missing value is no failure, as in JavaScript: the block
+goes on with it, so `checked` tests for the `id` itself and throws. `catch (e)` reads what failed,
+`e.name` and `e.message`. A throw nothing catches ends the handler, as an uncaught throw does in
+JavaScript: a route answers 500 with its message, and a function's caller ends there too. Where
 this differs from JavaScript:
 
-- **`catch` catches absence too.** A field the try block reads that isn't there is a failure,
-  where JavaScript carries on with `undefined`. Give it a fallback inside the block
-  (`req.json.kind ?? "plain"`) when its absence isn't one.
-- **A request the try block binds is part of what must arrive:** if it fails, the catch block
-  runs.
-- **`catch (e)` is refused:** a failure's reason is the run log's, not a value; write
-  `catch { … }`. A `return` or a `throw` in `finally` is refused too.
+- **The requests a try block makes go one after another,** each once the lines above it
+  succeeded; if one fails, the catch block runs.
+- **`catch ({ message })` is refused:** name the error with a plain name, `catch (e)`. A `return`
+  or a `throw` in `finally` is refused too.
 
 ## Expressions
 
@@ -300,10 +303,13 @@ else does, an empty list or record included. A `c` with no value is neither: `!c
 `c ? a : b` is `b`, and `if (c)` runs neither branch.
 
 That last rule is where a flow differs from JavaScript, and it is made for a guard that refuses.
-`if (req.json.amount > 1000) return status(403)` with `amount` missing, or a text, which no number
-is greater than: the comparison has no value, so neither branch runs, and since one of them
-returns, nothing after the `if` runs either. The route answers 404 (or what its `?? status(…)`
-says) and does nothing; JavaScript's `undefined > 1000` is false, and it would go on. A name an
+`if (check.over) return status(403)` with `over` missing: the condition has no value, so neither
+branch runs, and since one of them returns, nothing after the `if` runs either. The route answers
+404 (or what its `?? status(…)` says) and does nothing; JavaScript's `undefined` is false there,
+and it would go on. A comparison that can't be made fails instead: `req.json.amount > 1000` with
+`amount` missing, or a text, answers 500 ("cannot compare nothing with a number"), and nothing
+after it runs either. So does a calculation that can't be made: `price * qty` with `qty` missing
+answers 500 ("cannot multiply a number and nothing"). A name an
 `if` changes keeps the value it had before it. Where a missing value should count as false, say
 so: `if (got.expired ?? false)`. (Until 2026-11-11 an `if` on a condition with no value took its
 else, and what followed ran: such a guard let the request through.)
@@ -312,19 +318,20 @@ else, and what followed ran: such a guard let the request through.)
 |---|---|
 | `c ? a : b` | `a` when `c` holds, otherwise `b` (`c` with no value too); if the side chosen has no value, neither has the whole |
 | `c ? a : undefined` | `a` when `c` holds; otherwise no value |
-| `a ?? b` | `a`, or `b` when `a` has no value |
-| `a \|\| b`, `a && b`, `!a` | logic: `!a` is `true` where `a` doesn't hold; `&&` and `\|\|` take booleans, but in a condition read their operands as a condition does; a text or number after `\|\|` is refused, with "use `??`". They read left to right and stop at the side that decides: `false && x` is `false` and `true \|\| x` is `true`, whatever `x` is, and `x` isn't run. A side they reach that has no value gives the whole none: `a \|\| b` with `a` missing has none, where JavaScript's is `b` (give it its value first: `(a ?? false) \|\| b`) |
+| `a ?? b` | `a`, or `b` when `a` has no value or is `null`, as in JavaScript: `req.json.n ?? 0` is 0 for `{"n": null}` as for `{}` |
+| `a \|\| b`, `a && b`, `!a` | logic, as JavaScript's: `!a` is `true` where `a` doesn't hold. `&&` and `\|\|` read left to right and stop at the side that decides, which is the answer, whatever its kind: `&&` the first that counts as false (`false`, `0`, `NaN`, `""`, `null`, or no value), `\|\|` the first that counts as true; with none, the last. So `false && x` is `false` and `true \|\| x` is `true`, whatever `x` is, and `x` isn't run; `req.query.name \|\| "anonymous"` is `"anonymous"` where the name is missing or empty (`??` only where it is missing or `null`) |
 | `a \| b`, `a ^ b`, `a & b` | bitwise or, xor and and, on 32-bit integers |
-| `a === b`, `a !== b` | structural equality of any two values, never converted: `1` is not `"1"`. `==` and `!=` mean the same, and `fmt` writes `===` |
-| `a < b`, `<=`, `>`, `>=` | comparison, of two numbers or of two texts (in UTF-16 code units, as JavaScript compares them) |
+| `a === b`, `a !== b` | structural equality of any two values, never converted: `1` is not `"1"`. Where one side has no value, `===` is `false` and `!==` is `true`, as in JavaScript; where neither has one, the comparison fails ("cannot compare nothing with nothing"), so two missing values never count as equal (a header left out and a secret not set yet are no match). A side written as a literal (`x === "admin"`) is always there, so that comparison never fails. `==` and `!=` mean the same, and `fmt` writes `===` |
+| `x === undefined`, `x !== undefined` | whether `x` has a value: `true` or `false`, never none. A `null` is a value |
+| `a < b`, `<=`, `>`, `>=` | comparison, of two numbers or of two texts (in UTF-16 code units, as JavaScript compares them). A side missing or null, or a number and a text, fails ("cannot compare a text with a number"), where JavaScript converts or answers `false` |
 | `a << b`, `a >> b`, `a >>> b` | shifts, on 32-bit integers; `>>>` gives one without a sign |
-| `a + b`, `a - b`, `a * b`, `a / b` | arithmetic, on numbers; `+` with a text on either side joins the two, a number written as JavaScript writes it: `"n=" + 1` is `"n=1"` |
-| `a % b`, `a ** b` | the remainder, with `a`'s sign, and `a` to the power `b`; `**` groups right to left |
-| `-a`, `+a`, `~a` | `a * -1`; `a` as a number, `Number(a)`; the bits of `a` flipped |
-| `n++`, `n--`, `++n`, `--n` | `n` changed as the statement does, before the statement it is in: `n++` is the value it had, `++n` the one it has after, read left to right (`[i++, i++, i]` is `[0, 1, 2]`); none yet counts as 0. Refused after `?`, `&&`, `\|\|` or `??` and in a function written in place, where a statement of its own does it |
+| `a + b`, `a - b`, `a * b`, `a / b` | arithmetic, on numbers; `+` with a text on either side joins the two, a number written as JavaScript writes it: `"n=" + 1` is `"n=1"`. A side missing or null, or one that isn't a number (but a text `+` joins), fails ("cannot multiply a number and nothing"), where JavaScript converts or gives `NaN`; so does dividing by zero ("cannot divide a number by zero"), where JavaScript gives `Infinity` |
+| `a % b`, `a ** b` | the remainder, with `a`'s sign, and `a` to the power `b`; `**` groups right to left. They fail as `/` does, and `**` for zero to a negative power or a negative number to a fraction |
+| `-a`, `+a`, `~a` | `a` with its sign turned, failing as `*` does ("cannot negate nothing"); `a` as a number, `Number(a)`; the bits of `a` flipped |
+| `n++`, `n--`, `++n`, `--n` | `n` changed as the statement does, before the statement it is in: `n++` is the value it had, `++n` the one it has after, read left to right (`[i++, i++, i]` is `[0, 1, 2]`); none yet, or a `null`, counts as 0. Refused after `?`, `&&`, `\|\|` or `??` and in a function written in place, where a statement of its own does it |
 | `f(…)` | a call (see [Calls](#calls)) |
-| `a.name`, `a?.name` | an output named `name`, else the field `name` of a record; `?.` means the same |
-| `a[e]` | with a number, a list's item (nothing past its end, or for a negative one); on a record, the field whose name is `e`'s value; on a collection or folder, an item or a file, a number naming one by its text (`beats[3]` is `beats["3"]`). A text's character is `s.at(i)` or `s.charAt(i)` |
+| `a.name`, `a?.name` | an output named `name`, else the field `name` of a record. `?.` is kept as you wrote it: on the canvas it is the same step, with its `missing` setting at `nothing` (`fail` for a plain `.`). On a missing or null `a`, `a.name` fails ("cannot read "name" of nothing") and `a?.name` gives nothing |
+| `a[e]`, `a?.[e]` | with a number, a list's item (nothing past its end, or for a negative one); on a record, the field whose name is `e`'s value; on a collection or folder, an item or a file, a number naming one by its text (`beats[3]` is `beats["3"]`). A text's character is `s.at(i)` or `s.charAt(i)`. `?.[e]` is kept as `?.` is |
 | `(e)` | grouping |
 
 **Choices only run what they need.** In `?:`, `??`, `if` and `switch`, the branch that isn't
@@ -364,11 +371,20 @@ record's under [Records](#records) and a date's under [Dates](#dates); `JSON.par
 `JSON.stringify` are `json_parse` and `json_stringify`, `Object.keys` is `keys`. A method no leaf
 does is refused, with "do it in a `js()` function".
 
+A method reads what it is called on first, as JavaScript does: on a missing or null value it fails
+("cannot read "toUpperCase" of nothing"), and `t?.toUpperCase()` gives nothing. On the canvas this
+is a step of its own, `called_on`, before the method's, its `missing` setting `fail` (or `nothing`
+for `?.`). None is placed where the value is always there: the request and its parts, a record, a
+list or a text the flow builds (`String(x)`, a template), a value written in place, or a list
+copied in place (`[...xs].map(f)`). A step drawn without one is written back by its name
+(`uppercase(s)`), or for a list off the copy, `[...xs].map(f)`.
+
 ### Numbers
 
-A number is a finite double. Where JavaScript would give `NaN` or an infinity (`Math.log(0)`,
-`parseInt("x")`, `0 ** -1`), the leaf gives no value, so a flow tests for one with `x !==
-undefined` or gives a fallback with `??`. A number leaf given a text gives no value too: convert
+A number is a finite double. Where JavaScript would give `NaN` or an infinity from a function
+(`Math.log(0)`, `parseInt("x")`), the leaf gives no value, so a flow tests for one with `x !==
+undefined` or gives a fallback with `??`; from a calculation (`1 / 0`, `0 ** -1`, `"a" * 2`,
+`Math.pow(0, -1)`), it fails (see [Expressions](#expressions)). A number leaf given a text gives no value too: convert
 it first, `Number(s)`.
 
 | Form | Meaning |
@@ -433,8 +449,12 @@ refused: do them in a `js()` function.
 
 The function given to a list method may write, send, log, ask a host or start an action: it does so
 once per item it is applied to, in the order JavaScript calls it (the ones that stop early stop
-there, `findLast` goes from the last item, and an item whose function gives nothing stops the
-items after it), and only where the run reaches the list call. A list's requests count toward the
+there, `findLast` goes from the last item, and an item whose function fails stops the items after
+it; one whose function merely gives nothing stops nothing, as in JavaScript), and only where the
+run reaches the list call. A failure in the function names its item by its place in the list:
+`orders.filter((o) => o.amount > 100)`, given `"120"` as the third order's amount, fails with
+`cannot compare a text with a number, at the 3rd item` (a `reduce`'s and a `toSorted` comparator's
+name no item). A list's requests count toward the
 run's `max_requests` (50 by default), checked before any is sent, and go at most
 `per_host_concurrency` at once to a host (6 by default); the `restock` sample asks and keeps one
 line per item.
@@ -1021,8 +1041,13 @@ those fields (several).
   unless the flow asks for more with `limits: { max_fuel }`); a run that wants more fails: its
   writes and sends aren't performed, though the requests it made before that stretch are sent. A call's own memory is its `memory`, freed as it answers; what it answers
   counts toward the run's `max_memory`.
-- **Failures:** an exception, or a call that runs out of fuel, gives no value, and the run
-  records why: `explain` shows it under the statement. A syntax error is found by `holon check`.
+- **Failures:** a call that throws, or runs out of its fuel or its memory, fails on its line, as a
+  throw does (`the js call failed (fuel): out of fuel (200000000 instructions)`): a `try` catches
+  it, and outside one a route answers 500 with it. The run records why: `explain` shows it under
+  the statement. A run whose calls go past its `max_fuel` fails whole, which no `try` catches: its
+  caller is answered 500 with what its record says (`the run took more than 4000000000
+  instructions of js and module code in one round (max_fuel)`). A syntax error is found by
+  `holon check`.
 - **Its text is its identity,** exactly as written: `holon fmt` lays the body out with the rest, so
   a body it lays out anew is a new version that does the same.
 
@@ -1054,9 +1079,12 @@ misled, the compiler refuses instead.
 - **Dataflow, not control flow.** A value is computed when what it needs has arrived. The order
   of statements matters for names (defined before use), for a `let` assigned again, and for what
   a `return` or an `if` cuts off.
-- **Absence.** A value that doesn't arrive makes everything built from it absent: `a.b` on no
-  value is no value, never an error. That is how a flow says "not found" (`?? status(404)`), "not
-  allowed" (`ok ? x : undefined`) and "not verified". Absence isn't a value: it can't be stored or
+- **Absence.** A value that doesn't arrive makes everything built from it absent. That is how a
+  flow says "not found" (`?? status(404)`), "not allowed" (`ok ? x : undefined`) and "not
+  verified". Reading a part of it fails, as in JavaScript: `a.b` on no value (a route answers
+  500, "cannot read "b" of nothing"), and `a?.b` is no value; so does calling a method on it,
+  `a.trim()`, where `a?.trim()` is no value; so does comparing it, where
+  JavaScript wouldn't: `a > 1` with `a` missing ("cannot compare nothing with a number"). Absence isn't a value: it can't be stored or
   compared. `none()` is a value, and unrelated.
 - **Reads at the start, writes at the end.** `state.x`, `coll[k]` and `dir[name]` are the values as
   the run began. Writes are performed when the run finishes, and only if granted. A run never sees
@@ -1186,14 +1214,13 @@ broken.holon.ts:5:23: unknown name "nope"
 | input `p` can't be left out | the call |
 | `Text` doesn't fit `Number` | the argument |
 | a value nobody uses | the statement |
-| `\|\|` takes booleans | the expression |
 | a collection is read after this run writes to it | the read |
 | `status(…)` and `respond(…)` are a route's answer: return them | the expression |
 | an action answers with a value alone | the `status(…)` or `respond(…)` |
 | a route answers and is done, so it doesn't wait | the `await` |
 | a method no leaf does; a global the flow has none of | the method or the name |
 | a loop | the statement |
-| `catch (e)`; a throw that isn't `new Error(message)`; a `return` in `finally` | the name, the throw, the `finally` |
+| `catch ({ message })`; a throw that isn't `new Error(message)`; a `return` in `finally` | the binding, the throw, the `finally` |
 | nothing in a try block can fail, so its catch never runs | the `try` |
 | a period, a file handler or an action name written twice | the second handler |
 | `map` gives its function `n` inputs; this one takes `m` | the function |

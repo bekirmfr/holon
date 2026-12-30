@@ -119,8 +119,8 @@ the **run** pane at the bottom lists its runs. Pick the one you just sent:
 - each node shows the value it made, beside its outputs;
 - the text pane marks the same values beside each expression;
 - **◀** and **▶** step through the run one node at a time, in the order it was evaluated;
-- **✓ replay reproduces the run** means the editor ran the flow again from what the run log
-  recorded, and got the same answer.
+- **✓ replayed, the run gives what its record says** means the editor ran the flow again from
+  what the run log recorded, and got the same answer.
 
 Every run is kept like this, with everything it read from outside. That is what makes replay
 exact, and what lets anyone check a deployment's runs later ([Checking runs](guides/checking-runs.md)).

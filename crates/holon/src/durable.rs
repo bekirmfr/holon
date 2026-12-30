@@ -667,19 +667,19 @@ impl StoredWaiting {
     /// server's account of them.
     pub(crate) fn decided_as(name: &str, steps: &str, delivered: &Value, starter: Option<&str>) -> Result<(), String> {
         let Some(parsed) = Steps::parse(steps) else {
-            return Err(format!("{name:?} asks for steps this host can't read ({steps}): nobody decides it"));
+            return Err(format!("the steps the approval {name:?} asks for, {steps}, are not ones this Holon can read, so nobody could have decided it"));
         };
         let (Value::Record(r), Some(Value::List(decisions))) = (delivered, delivered_field(delivered, "decisions")) else {
-            return Err(format!("what {name:?} delivered isn't a decision"));
+            return Err(format!("what the run received at the approval {name:?} is not a decision"));
         };
         let expired = r.get("expired") == Some(&Value::Boolean(true));
         let excluded = Excluded { starter: starter.map(String::from), ..Default::default() };
         let mut waiting = StoredWaiting { name: name.to_string(), expires_at: 0, steps: steps.to_string(), decisions: Vec::new(), shown: None };
         let mut made = None;
         for (i, d) in decisions.iter().enumerate() {
-            let d = Decided::of(d).ok_or_else(|| format!("decision {i} on {name:?} isn't one the server keeps"))?;
+            let d = Decided::of(d).ok_or_else(|| format!("the {} decision on the approval {name:?} is not one the server keeps", holon_core::ordinal(i + 1)))?;
             if waiting.decided() {
-                return Err(format!("{} decided {name:?} after it was decided", d.who));
+                return Err(format!("{} decided the approval {name:?} after it was already decided", d.who));
             }
             {
                 let holds = |_: Option<&str>| d.binding.zip(d.access).map(|(binding, access)| Bound { binding, access });
@@ -689,12 +689,24 @@ impl StoredWaiting {
                 }
                 let slots = waiting.slots();
                 let Some((_, _, slot)) = parsed.slots().nth(usize::from(d.slot)) else {
-                    return Err(format!("{name:?} has {} steps, from slot 0: there is no slot {}", slots.len(), d.slot));
+                    let steps = match slots.len() {
+                        1 => "1 step".to_string(),
+                        n => format!("{n} steps"),
+                    };
+                    return Err(format!("a decision on the approval {name:?} names slot {}, and the approval has {steps}, numbered from slot 0", d.slot));
                 };
                 let named = waiting.step_said(&slots, d.slot);
-                excluded.may_fill(&by, slot, &named)?;
+                // As the decide route takes it (`Excluded::may_fill`), but for the binding: the
+                // record names the binding that let them (D43), or none, and can't say whether
+                // they were bound to the step's role where the approval is. So one that names
+                // none is said so, not that they aren't bound.
+                excluded.takes(&by, slot, &named)?;
+                by.of_its_kind(slot, &named)?;
+                if d.binding.zip(d.access).is_none() {
+                    return Err(format!("{}'s decision on {named} does not name the binding that let them decide it", d.who));
+                }
                 if d.role != slot.role {
-                    return Err(format!("{} decided {named} as another role's", d.who));
+                    return Err(format!("{}'s decision on {named} names a role other than the step's", d.who));
                 }
             }
             made = waiting.take(d)?;
@@ -704,9 +716,9 @@ impl StoredWaiting {
         }
         match made {
             Some(v) if v == *delivered => Ok(()),
-            Some(_) => Err(format!("what {name:?} delivered isn't what its decisions deliver")),
-            None if expired => Err(format!("{name:?} says it ran out, and its decisions decided it")),
-            None => Err(format!("{name:?}'s decisions don't decide it")),
+            Some(_) => Err(format!("what the run received at the approval {name:?} is not what the decisions it lists come to")),
+            None if expired => Err(format!("what the run received at the approval {name:?} says it ran out, and yet the decisions it lists decided it")),
+            None => Err(format!("what the run received at the approval {name:?} does not say it ran out, and the decisions it lists do not decide it")),
         }
     }
 
@@ -1193,11 +1205,18 @@ impl Excluded {
     /// (`Decider::may_fill`), and, when they or their party started the run, only a step that
     /// takes them.
     fn may_fill(&self, by: &Decider, slot: &Slot, named: &str) -> Result<(), String> {
+        self.takes(by, slot, named)?;
+        by.may_fill(slot, named)
+    }
+
+    /// Whether `slot` takes `by` as to who started the run: when they or their party started it,
+    /// only a step that takes them.
+    fn takes(&self, by: &Decider, slot: &Slot, named: &str) -> Result<(), String> {
         if let Some(who) = self.with_starter(by.who).filter(|_| !self.takes_starter(slot)) {
             let party = if self.started(by) { "" } else { ", nor one party with them" };
             return Err(format!("{who}, and {named} doesn't take whoever started it{party}"));
         }
-        by.may_fill(slot, named)
+        Ok(())
     }
 
     /// Why `by` may not take step `n` of `steps` beside `decisions` (its decisions so far), if they
@@ -1725,16 +1744,22 @@ impl Decider<'_> {
     /// Whether they may fill `slot`, `named` as a refusal says it: a person's step takes a person,
     /// an agent's an agent, and a step with a role someone bound to it (the plan's D37, D38).
     fn may_fill(&self, slot: &Slot, named: &str) -> Result<(), String> {
-        let theirs = matches!((slot.kind, self.kind), (SlotKind::Person, Kind::Person) | (SlotKind::Agent, Kind::Agent));
-        if !theirs {
-            return Err(format!("{} is {}, and {named} is {}'s", self.who, self.kind.said(), if slot.kind == SlotKind::Person { "a person" } else { "an agent" }));
-        }
+        self.of_its_kind(slot, named)?;
         match &slot.role {
             Some(role) if (self.holds)(Some(role)).is_none() => Err(format!("{named} takes someone bound to {role} here, and {} isn't", self.who)),
             // Every decision names the binding that let it (D43, D45): none, no decision.
             None if (self.holds)(None).is_none() => Err(format!("{named} takes someone bound here to a role that decides it, and {} isn't", self.who)),
             _ => Ok(()),
         }
+    }
+
+    /// Whether their kind is the step's: a person's step takes a person, an agent's an agent.
+    fn of_its_kind(&self, slot: &Slot, named: &str) -> Result<(), String> {
+        let theirs = matches!((slot.kind, self.kind), (SlotKind::Person, Kind::Person) | (SlotKind::Agent, Kind::Agent));
+        if !theirs {
+            return Err(format!("{} is {}, and {named} is {}'s", self.who, self.kind.said(), if slot.kind == SlotKind::Person { "a person" } else { "an agent" }));
+        }
+        Ok(())
     }
 }
 

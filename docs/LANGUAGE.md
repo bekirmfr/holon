@@ -63,11 +63,12 @@ every("10s", () => {
 ```ts
 route.post("/stripe", async (req) => {
   const verified = stripe.verify(req, stripe_webhook_secret, now)
+  if (verified.event === undefined) return status(400)
   const sent = await hooks.post(slack_webhook_path, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: `Stripe: ${verified.event.type}` }),
   })
-  return sent.status ?? status(400)
+  return sent.status
 })
 ```
 
@@ -186,11 +187,11 @@ derived from the leaves, never from the words.
 | `class`, `this`, `new`, generators, `eval` | A flow is a module of functions and records; computing that needs all of JavaScript goes in a `js()` function |
 | Generics, type parameters, types beyond the nine | The checker is wire-time compatibility over nine types (§6.8). A type system is a different project |
 | Imports of code, packages | An import names something outside a run. Reuse across files is the marketplace's job (a published holon placed by hash), not an import of code (the `marketplace` sample). Revisit when people share holons across flows |
-| Globals: `fetch`, `Date`, `setTimeout`, `process` | A flow uses only what it imports, so the top of the file is the whole of what it touches. `JSON`, `Object`'s record functions, `Math`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `String`, the URI functions, `btoa`, `atob`, `structuredClone`, and `Date` in UTC (`new Date(t)` read by its methods, `Date.UTC`, `Date.parse`) are there, as the leaves that do them (§5.3, §5.6). `new Date()` and `Date.now()` are the time now, which is the clock's: `now * 1000`, `now` imported from `"holon:clock"`. `NaN` and `Infinity` aren't values: a leaf gives nothing where JavaScript gives one |
+| Globals: `fetch`, `Date`, `setTimeout`, `process` | A flow uses only what it imports, so the top of the file is the whole of what it touches. `JSON`, `Object`'s record functions, `Math`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `String`, the URI functions, `btoa`, `atob`, `structuredClone`, and `Date` in UTC (`new Date(t)` read by its methods, `Date.UTC`, `Date.parse`) are there, as the leaves that do them (§5.3, §5.6). `new Date()` and `Date.now()` are the time now, which is the clock's: `now * 1000`, `now` imported from `"holon:clock"`. `NaN` and `Infinity` aren't values: a leaf gives nothing where JavaScript gives one, and a calculation fails (§6.3) |
 | `\|\|` and `&&` on anything but booleans | `a \|\| "none"` is JavaScript's fallback, and Holon's logic is on booleans: the fallback is `??` |
 | Common-subexpression elimination | The text's structure is the graph's. Sharing is explicit (a binding), so the canvas shows what was written |
 | A key written twice in one object, `{ status: "ok", status: "done" }` | JavaScript keeps the last without a word, so the first reads as if it counted; TypeScript refuses it (its error 1117). Refused wherever an object is written, at the second: `key "status" is written twice on lines 3 and 5: keep the one you mean` (§5.5) |
-| `null` | Absence is not a value. `undefined` is written only for "no value": as a branch, `c ? a : undefined`, and in `x !== undefined`. `none()` is the optional's empty arm (§6.3) |
+| `null` | Absence is not a value. `undefined` is written only for "no value": as a branch, `c ? a : undefined`, and in `x === undefined` and `x !== undefined`. `none()` is the optional's empty arm (§6.3) |
 | Reading a collection or folder after writing it | A run reads its starting state and writes once, at its end, and the syntax looks like JavaScript's, where a write is seen at once. So a read after a write in the same handler is refused, per collection or folder, as it would mislead |
 
 ## 3. A tour, by the samples
@@ -247,7 +248,8 @@ route.delete("/notes/:id", (req) => {
 still derived from the leaves. `notes[k]` is `collection_get{collection: notes}`, `notes[k] = v`
 is `collection_put`, `delete notes[k]` is `collection_delete`, `notes.list({ … })` is
 `collection_list` with its optional input `after` and its `limit` param named in a last record
-(§5.3). `?? ""` is a `default{type: Text, value: ""}` node. The write in the PUT route is an
+(§5.3). `?? ""` is a `drop_null` node, a `null` counting as missing as in JavaScript, and a
+`default{type: Text, value: ""}` on it. The write in the PUT route is an
 Effect nobody reads, so it is exposed and the host performs it when the run finishes (§5.10).
 `req.json ?? status(400)` answers 400 when the body isn't JSON, and `GET /notes/:id` answers 404
 when there is no such note, as an absent answer does. `status(204)` has no body. `{ log: "lazy" }`
@@ -309,11 +311,12 @@ flow("stripe-to-slack", { deployment: { port: 8103 } })
 
 route.post("/stripe", async (req) => {
   const verified = stripe.verify(req, stripe_webhook_secret, now)
+  if (verified.event === undefined) return status(400)
   const sent = await hooks.post(slack_webhook_path, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: `Stripe: ${verified.event.type}` }),
   })
-  return sent.status ?? status(400)
+  return sent.status
 })
 ```
 
@@ -323,9 +326,9 @@ record says otherwise; it has two outputs, so `.event` selects one (§5.7). A se
 the top of the file says so. `now` is a `clock`. `hooks.post(path, { … })` is
 `http_request{method: POST, host: "hooks.slack.com"}` with the path positional and the optional
 inputs named; the host is the import's, because it is the permission. `JSON.stringify(x)` is
-`json_stringify`. When the signature fails, `verified.event` is absent, nothing downstream fires,
-`sent.status` is absent, and the route answers what `?? status(400)` says: 400, and nothing was
-posted.
+`json_stringify`. When the signature fails, `verified.event` is absent: the route checks that
+first and answers 400, and nothing is posted. Without the check, `verified.event.type` would be a
+read of nothing, which fails (§6.3), and the route would answer 500.
 
 The request is written with `await`, as TypeScript reads one, so the route is `async`. Today
 `await` changes nothing about it: a request is answered between rounds whether it is awaited or
@@ -1014,7 +1017,7 @@ resource's real address, so two deployments bound to one database exclude each o
 Two of the sample's routes:
 
 ```ts
-import { flow, route } from "holon"
+import { flow, route, status } from "holon"
 import notes from "database:notes"
 
 flow("atlas-notes", { deployment: { port: 8154 } })
@@ -1029,6 +1032,7 @@ route.get("/notes/:owner/tagged/:tag", (req) =>
 
 route.post("/notes/:owner/:id/done", (req) => {
   const note = notes.find_one("notes", { _id: req.params.id, owner: req.params.owner, done: false })
+  if (note === undefined) return status(404)
   notes.update("notes", { _id: note._id }, { "$set": { done: true } }, { expect: 1 })
   return { done: note._id, text: note.text }
 })
@@ -1459,14 +1463,16 @@ route.post("/chat", async (req) => {
     }),
     stream: true,
   })
-  chats[as_text(now)] = { prompt, said: answer(sent.body) }
-  return respond(sent.body, { stream: true }) ?? status(400)
+  chats[as_text(now)] = { prompt, said: answer(sent?.body) }
+  // Without a prompt no call is made: nothing to forward, and the route answers 400. A streamed
+  // answer is a route's only one, so the 400 is its fallback, not a return of its own.
+  return respond(sent?.body, { stream: true }) ?? status(400)
 })
 ```
 
 A call with `stream: true` in its options (after its headers and body) is `http_stream`: a call
 like `http_request`, whose answer the server also forwards to the route's caller as it reads it.
-The route says so where it answers, `respond(sent.body, { stream: true })`: once the upstream
+The route says so where it answers, `respond(sent?.body, { stream: true })`: once the upstream
 answers 2xx, the caller gets a 200 with the upstream's content type and each piece as it arrives
 (a model's tokens, here), before the run is over. The flow still gets the whole answer when it
 ends, and goes on with it as with any call's: `answer`, a `js()` function, reads the text out of
@@ -1474,7 +1480,9 @@ the events, and the run stores it. Nothing the run computes can change what was 
 streamed reply takes no `status` or `headers`: its status is the call's (the respond's status
 input, wired from `sent.status`). A call that fails (not 2xx: a bad key, a limit) forwards
 nothing, and the reply is its answer, whole, with that status, so the caller sees the 401 and why.
-`?? status(400)` is the answer of a run whose call was never made (no prompt). A run that fails
+With no prompt the call is never made, so `sent` has no value: `sent?.body` reads it quietly,
+where `sent.body` would fail (§6.3), and the respond, given nothing, falls to `?? status(400)`. A
+run that fails
 after the first piece ends an event stream with `event: error`. The log keeps the whole answer,
 as for any call, so the run replays.
 
@@ -1499,9 +1507,11 @@ route.post("/room", (req) => {
       }),
     }),
   )
+  // Without a prompt no call is made, and the route answers 400.
+  if (sent === undefined) return status(400)
   const said = answer(sent.body)
   room.send({ prompt, said })
-  return { prompt, said } ?? status(400)
+  return { prompt, said }
 })
 ```
 
@@ -1589,8 +1599,10 @@ flow("shop", { deployment: { port: 8159 } })
 
 route.post("/orders", async (req) => {
   const paid = await charge({ id: req.json.id, amount: req.json.amount })
+  // Billing couldn't be reached: its answer says why, and has no answer of billing's.
+  if (paid.answer === undefined) return status(502)
   orders[req.json.id] = { amount: req.json.amount, total: paid.answer.total }
-  return status(201, paid.answer) ?? status(502)
+  return status(201, paid.answer)
 })
 
 route.delete("/orders/:id", async (req) => {
@@ -1624,7 +1636,11 @@ flow("intake", { deployment: { port: 8178 } })
 
 // An order's total, or a throw saying what is wrong with it.
 function total(order) {
+  if (order.lines === undefined) throw new Error("not an order")
   if (length(order.lines) === 0) throw new Error("an order has lines")
+  if (!order.lines.every((line) => typeof line.price === "number")) {
+    throw new Error("each line of an order has a price")
+  }
   const sum = order.lines.reduce((s, line) => s + line.price, 0)
   if (sum <= 0) throw new Error("an order's total is more than 0")
   return sum
@@ -1651,7 +1667,7 @@ route.post("/check", (req) => {
   try {
     return { total: total(req.json) }
   } catch (e) {
-    return status(422, { error: e?.message ?? "not an order" })
+    return status(422, { error: e.message })
   }
 })
 
@@ -1665,14 +1681,18 @@ route.get("/stats", () => ({ tried: state.tried ?? 0 }))
 `throw new Error(message)` is the `fail` leaf: where it is reached, no value, and its failure
 `{ name: "Error", message }`, which `catch (e)` reads; the message goes to the run's log too.
 `total` fails for an order without lines, and the try block fails at that line: the
-write to `orders` is below it and isn't reached, so nothing is kept, and the catch's 400 answers. A body that isn't JSON fails it the same way, and so does a line without a
-price, whose sum has no value: catch catches a value that has none, as much as a throw (§6.5a).
-`finally` is tied to neither, so every attempt counts. `/check` answers 422 with what `total`
-threw, read from `e.message`; for a body with no `lines` at all nothing failed (the length has no
-value, so neither has the total), `e` is nothing, and it answers `"not an order"`. Without its try, the throw would end the route, as a throw nothing
-catches does in JavaScript, and it would answer 500 `{"error": "an order has lines"}`. (Until
-2026-11-26 a throw nothing caught was a value of nothing, and `/check` was written
-`status(200, { total: total(req.json) }) ?? status(422)`.)
+write to `orders` is below it and isn't reached, so nothing is kept, and the catch's 400 answers. A
+body that isn't JSON fails it the same way. A missing value is no failure, as in JavaScript (§6.5a):
+a line without a price would only make a sum of nothing, and a body with no `lines` a length of
+nothing, and the block would go on. So `total` checks for them itself and throws (`typeof
+line.price === "number"`, `order.lines === undefined`). `finally` is tied to neither, so every
+attempt counts. `/check` answers 422 with what `total` threw, read from `e.message`: `"not an
+order"` for a body with no `lines`. Without its try, the throw would end the route, as a throw
+nothing catches does in JavaScript, and it would answer 500 `{"error": "an order has lines"}`.
+(Until 2026-11-26 a throw nothing caught was a value of nothing, and `/check` was written
+`status(200, { total: total(req.json) }) ?? status(422)`. Until stage 3, step 4c, a value that
+never arrived ran the catch too, with `e` nothing there: `total` didn't check, and `/check` read
+`e?.message ?? "not an order"`.)
 
 ### map and reduce
 
@@ -1716,7 +1736,7 @@ it reaches it as an input after the item (§5.9): `tax` here.
   however it is spelled: `1e3`, `1_000` and `0x3e8` are one number, `1000`, and `0.10` is `0.1`,
   in the flow as JavaScript writes the value; a key `1e3` is the key `"1000"`, as in JavaScript.
   A minus before a number is part of it (`-1`); before any other value it is
-  `x * -1` (§5.6). No infinity, no NaN, since `const` refuses them.
+  `negate(x)` (§5.6). No infinity, no NaN, since `const` refuses them.
 - **Texts:** `"…"` or `'…'` with JavaScript's escapes, and template literals, `` `Hello, ${name}` ``,
   whose `${…}` parts are any expression (§5.5).
 - **Durations** are texts where one is asked: `every("10s", …)`, `event("paid", { expires: "1d" })`.
@@ -2015,7 +2035,7 @@ handler (§10, §12).
 | `if (c) …; else …` | its writes guarded by their branch's condition; writes to one key in both branches are one write, of `a` or `b` as `c` says. On a `c` with no value neither branch runs (§6.4) |
 | `if (x !== undefined) { … }` | its writes and calls tied to `x` (§5.11) |
 | `switch (s) { case …: … }` | a choice by value (§6.5) |
-| `try { … } catch { … } finally { … }` | a choice on the try block's values having arrived: each line of the block is reached where the lines above it that can fail didn't, so what it did above the line that failed is kept and a name keeps the last value reached; its returns are tied to the block succeeding, the catch block's statements to its failing, and a name either assigns is the one chosen, as after an `if`; `finally`'s are tied to neither, only to the `try` being reached (§6.5a) |
+| `try { … } catch { … } finally { … }` | a choice on a step in the try block having failed: each line of the block is reached where the lines above it that can fail didn't, so what it did above the line that failed is kept and a name keeps the last value reached; its returns are tied to the block succeeding, the catch block's statements to its failing, and a name either assigns is the one chosen, as after an `if`; `finally`'s are tied to neither, only to the `try` being reached (§6.5a) |
 | `throw new Error(m)` | the `fail` leaf, nothing, `m` for the run's log: in a try block, its failure; elsewhere the handler's answer, as a `return` of nothing: a route's 404 (§6.5a) |
 | `return e` | the handler's answer (§5.11), or a function's outputs (§5.8) |
 | `expr` | an effect (§5.10) |
@@ -2142,6 +2162,19 @@ Every catalog leaf is callable by its own name with this rule (`concat(a, b)`, `
 | `Number.isNaN(x)` | `false`: a flow has no NaN |
 | `x.toFixed(d)`, `x.toPrecision(p)`, `x.toExponential(d)`, `x.toString(r)` | `number_format{style}(x, d)`, `d` wired when given |
 | `x.toString()` | `number_format{style: string}(x)` when `x` is known to be a number (a node whose output is a `Number`); otherwise `as_text(x)`, as `String(x)` |
+
+A method reads what it is called on first, as JavaScript reads `x.m` before it calls it: `x.m(…)`
+is the method's leaf fed by `called_on{name: "m", missing: fail}(x)`, a step of its own on the
+canvas, which fails on a missing or null `x` ("cannot read "m" of nothing", "… of null"), where
+JavaScript throws a TypeError, and gives `x` on otherwise; `x?.m(…)` is the same step with
+`missing: nothing`, which gives nothing there, and what follows it in the chain is read only where
+`x` is (§6.3). `x.length` reads `x` so too. No step is placed where `x` is always there (§6.3: the
+request and its parts, a record, a list or a text the text builds, `String(x)` and a template
+among them, a value written in place) or is a list written in place (`[...xs].m()`), which
+JavaScript makes before it reads the method. `fmt` writes the step back as the method it comes
+before, and a leaf drawn on the canvas without one by its name (`uppercase(s)`; a list's method
+off the list copied in place, `[...xs].map(f)`): its method form would read a check back.
+(Stage 3 step 8, 2026-12-24; until then `x.m()` of a missing `x` gave nothing.)
 
 A Date is JavaScript's in UTC: a flow has no time zone, so a local-time method (`getHours`,
 `setDate`, `toString`, …) is refused, naming its UTC one, and `new Date(y, m, …)` names
@@ -2297,9 +2330,10 @@ Rules the table implies:
   that only writes, `run` the number of the run in the other flow's log) or `{error, message}` when
   nothing ran: `refused`, `not_found`, `not_running`, `no_action`, `waiting` (the action parked at
   an `await`; `run` says which), `failed` and `too_deep`. A value that isn't there is absent as
-  anywhere (§6.3), so `return status(201, paid.answer) ?? status(502)` answers 502 whatever went
-  wrong. The call is tied to the handler's trigger as a write is, `if (found !== undefined) …` ties
-  it to a value (§5.11), and one nobody uses stands as a statement, made for what it does. It asks
+  anywhere (§6.3), and reading on into it fails, so `if (paid.answer === undefined) return
+  status(502)` before `paid.answer.total` answers 502 whatever went wrong. The call is tied to
+  the handler's trigger as a write is, `if (found !== undefined) …` ties it to a value (§5.11),
+  and one nobody uses stands as a statement, made for what it does. It asks
   `RunsAction("billing/charge")`, which an approval says as "run the action charge of the flow
   billing", and the call is in the flow's hash: pointing it at another flow or action is a new
   version. The other flow runs an ordinary action run, under its own grant and limits, logged there
@@ -2386,24 +2420,25 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 |---|---|---|
 | `c ? a : b` | `coalesce(guard(cond: c, value: a), guard(cond: not(default{false}(c)), value: b))` | `a` if `c` is `true`, else `b`; the side chosen is the answer, absent if it is (§6.4) |
 | `c ? a : undefined` | `guard(cond: c, value: a)` | absent unless `c` is `true` |
-| `a ?? b` | `coalesce(a, b)`; with a literal `b`, `default{type, value}(a)` | `a` when present, else `b`. The two leaves have one meaning; `default` is the one-node form for a literal (a number, text, boolean, or a record/list literal with only literals inside, frozen as `Json`) |
-| `a \|\| b` | `or(a, b)` | variadic: `a \|\| b \|\| c` is one node; booleans only; read left to right, the first `true` decides and what follows it isn't run |
-| `a && b` | `and(a, b)` | variadic; booleans only; the first `false` decides, and what follows it isn't run |
+| `a ?? b` | `coalesce(drop_null(a), b)`; with a literal `b`, `default{type, value}(drop_null(a))` | `a` when present and not `null`, else `b`. The two leaves have one meaning; `default` is the one-node form for a literal (a number, text, boolean, or a record/list literal with only literals inside, frozen as `Json`) |
+| `a \|\| b` | `or(a, b)` | variadic: `a \|\| b \|\| c` is one node; JavaScript's: read left to right, the first side that counts as true is the answer, whatever its kind, and what follows it isn't run; with none, the last. A side with no value counts as false: `name \|\| "anonymous"` is `"anonymous"` with `name` missing, `null` or `""` |
+| `a && b` | `and(a, b)` | variadic; JavaScript's: the first side that counts as false (`false`, `0`, `NaN`, `""`, `null`, or no value) is the answer, and what follows it isn't run; with none, the last |
 | `a \| b`, `a ^ b`, `a & b` | `bitwise{op: or, xor, and}(a, b)` | on int32s; each its own level, in that order, below `===` |
-| `a === b`, `a !== b` | `equals(a, b)`, `not(equals(a, b))` | structural, any two values, never coerced; `==` and `!=` mean the same, and `fmt` writes `===` |
-| `a < b`, `<=`, `>`, `>=` | `compare{op}(a, b)` | two numbers, or two texts in UTF-16 code-unit order; a number and a text give nothing |
+| `a === b`, `a !== b` | `strict_equals(a, b)`, `not(strict_equals(a, b))`; with neither side a literal, the `strict_equals` takes its reach and gives its failure | structural, any two values, never coerced; `false` (`!==` `true`) where one side is absent; where both are, it fails, reached ("cannot compare nothing with nothing"), so two missing values never count as equal; a side written as a literal (`x === "admin"`, a `switch`'s case) is always there, and that comparison never fails; `==` and `!=` mean the same, and `fmt` writes `===` |
+| `x === undefined`, `x !== undefined` | `not(has_value(x))`, `has_value(x)` | whether `x` is present, a `null` too |
+| `a < b`, `<=`, `>`, `>=` | `compare{op}(a, b)`, reached where its line is (its trigger) | two numbers, or two texts in UTF-16 code-unit order; reached with a side missing or null, or a number and a text, it fails ("cannot compare a text with a number"), where JavaScript converts |
 | `a << b`, `a >> b`, `a >>> b` | `bitwise{op: shl, shr, ushr}(a, b)` | `>>>` gives a uint32 |
-| `a + b`, `a - b` | `add(a, b)`, `subtract(a, b)` | `+` adds numbers, and with a text on either side joins both as `String(x)` writes them, left to right (`1 + 2 + "a"` is `"3a"`); `-` on numbers only; `add` variadic |
-| `a * b`, `a / b`, `a % b` | `multiply(a, b)`, `divide(a, b)`, `remainder(a, b)` | `multiply` variadic; `%` is fmod, with `a`'s sign |
-| `a ** b` | `power(a, b)` | right-associative; its left is never a unary expression, so `(-2) ** b` |
+| `a + b`, `a - b` | `add(a, b)`, `subtract(a, b)`, reached where their line is (their trigger) | `+` adds numbers, and with a text on either side joins both as `String(x)` writes them, left to right (`1 + 2 + "a"` is `"3a"`); `-` on numbers only; `add` variadic; reached with a side missing or null, or of a kind it can't take (a list, a record, a boolean beside numbers), or past the largest number, it fails ("cannot add nothing and a number"), where JavaScript converts or gives `NaN` (§6.3) |
+| `a * b`, `a / b`, `a % b` | `multiply(a, b)`, `divide(a, b)`, `remainder(a, b)`, reached where their line is | `multiply` variadic; `%` is fmod, with `a`'s sign; on numbers only: reached with a side missing, null or not a number, it fails ("cannot multiply a number and nothing"), where JavaScript converts or gives `NaN`, and so does a division by zero ("cannot divide a number by zero"), where JavaScript gives `Infinity` or `NaN` |
+| `a ** b` | `power(a, b)`, reached where its line is | right-associative; its left is never a unary expression, so `(-2) ** b`; it fails as `*` does, and for zero to a negative power or a negative number to a fraction ("cannot raise zero to a negative power"), where JavaScript gives `Infinity` or `NaN` |
 | `!a` | `not(a)` | |
-| `-a` | `multiply(a, -1)` | in parentheses, one node; exact at `-0`, where `0 - a` isn't. A minus before a number literal is the literal (`-1`) |
+| `-a` | `negate(a)`, reached where its line is | exact at `-0`, where `0 - a` isn't; it fails as `*` does, "cannot negate nothing" (until stage 3, 2026-12-22, `multiply(a, -1)`, whose failure read "cannot multiply nothing and a number"). A minus before a number literal is the literal (`-1`) |
 | `+a` | `to_number(a)` | `Number(a)` |
 | `~a` | `bitwise{op: xor}(a, -1)` | |
 | `typeof a` | `default{type: Text, value: undefined}(type_of(a))` | §5.3; `fmt` writes it back as `typeof a` |
 | `k in r` | `has(r, k)` | on the level of `<`; `instanceof` is refused, naming `Array.isArray` and `typeof` |
-| `a.name`, `a?.name` | an output, or `field{name}(a)` | §5.7; `?.` means what `.` does |
-| `a[e]` | `get(list: a, index: e)` when `e` is known to be a number and `a` a list or of no known type; `lookup(record: a, key: as_text(e))` when `a` is known to be a record; else `lookup(record: a, key: e)`, when `a` is not an imported collection or folder | the key arrives on a wire; a number on a text is refused, naming `s.at(i)` and `s.charAt(i)` |
+| `a.name`, `a?.name` | an output, or `field{name, missing: fail}(a)`, reached where its line is (its trigger); `a?.name` is `field{name, missing: nothing}(a)`; what follows `?.` in the chain (`a?.b.c`'s `.c`) is reached only where `a` is there, neither missing nor null | §5.7, §6.3; `fmt` writes `?.` back where `missing` is `nothing`; `a.name` fails on a missing or null `a` ("cannot read "name" of nothing"), `a?.name` gives nothing; a read of what is always there (a handler's `req`, `req.params`, `req.query`, `req.headers`; a record or list the text builds) is `missing: nothing` and written with `.` |
+| `a[e]`, `a?.[e]` | `get(list: a, index: e)` when `e` is known to be a number and `a` a list or of no known type; `lookup(record: a, key: as_text(e))` when `a` is known to be a record; else `lookup(record: a, key: e)`, when `a` is not an imported collection or folder; `missing: nothing` for `a?.[e]`, as for a field, and it fails or gives nothing as a field does | the key arrives on a wire; a number on a text is refused, naming `s.at(i)` and `s.charAt(i)` |
 
 `coalesce(a, b)` is the one leaf this language needed beyond `as_text`: `a` when present, else
 `b`, the first input that arrived. It cannot be a composite, because no other leaf fires with a
@@ -2418,24 +2453,28 @@ sample uses it to keep the time of its first beat: `state.first_beat = state.fir
 Variadic flattening applies only to a chain of the *same* operator: `a && b && c` is one `and`
 with three inputs; `(a && b) && c`, with explicit parentheses, is two nodes, and `fmt` keeps the
 parentheses. They are the author saying "two". `+` joins texts as JavaScript's does; a template
-literal is the other spelling, `concat(a, b)` the explicit call. `||` or `&&` with a text,
-number, record or list literal on its right (`a || "none"`) is refused with "use `??`", as that
-is JavaScript's fallback and not logic.
+literal is the other spelling, `concat(a, b)` the explicit call. `a || "none"` falls back as
+JavaScript's does, for any value that counts as false, an empty text and `0` among them; `a ??
+"none"` only where `a` is missing or `null`. (Until stage 3, 2026-12-22, a literal on the right of
+`||` or `&&` was refused, with "use `??`".)
 
 `&&` and `||` read their operands as JavaScript's do: left to right, stopping at the first that
-decides (`false` for `&&`, `true` for `||`), and what follows it isn't run (§6.4). So `ok &&
-record(x)` writes only when `ok` is `true`, and `false && x` is `false`, `true || x` `true`, whatever
-`x` is, absent included. An operand they reach that is absent makes them absent, as one that isn't
-a Boolean does: `x || true` with `x` absent has no value, where JavaScript's is `true`. (Until
+decides (one that counts as false for `&&`, as true for `||`), which is their answer, whatever its
+kind, and what follows it isn't run (§6.4); where none decides, the last is the answer. So `ok &&
+record(x)` writes only where `ok` holds, `false && x` is `false` and `true || x` `true`, whatever `x`
+is, absent included, and `"yes" && 5` is `5`. An operand with no value counts as false, as
+`undefined` does: `x || true` with `x` absent is `true`, and `x && y` has no value. (Until
 2026-11-11 they read every operand, and an absent one on either side made them absent: `ok &&
-record(x)` wrote whatever `ok` was.)
+record(x)` wrote whatever `ok` was. Until stage 3, 2026-12-22, they took Booleans only: an operand
+of another kind they reached made them absent, and so did an absent one, `x || true` too.)
 
 A condition reads a value that isn't a Boolean as JavaScript does. `if (c)`, `c ? a : b` and `!c`
 read `c` through `is_truthy`, JavaScript's `Boolean(c)`: `false`, `0`, `NaN` and `""` don't hold,
 anything else does, an empty list or record included. So `if (!s) throw …` throws for an empty
-text. `&&` and `||` inside a condition read their operands so too, as JavaScript's do there;
-elsewhere they take Booleans and give one. A condition that is a Boolean already (a comparison, a
-`!`, `&&` of them) is read as it is, with no `is_truthy`. An absent `c` is still absent: `!c` has
+text. `&&` and `||` inside a condition read their operands so too, and give the condition a
+Boolean, as JavaScript's `if` reads their answer; elsewhere they give the side that decides. A
+condition that is a Boolean already (a comparison, a `!`, `&&` of them) is read as it is, with no
+`is_truthy`. An absent `c` is still absent: `!c` has
 no value (JavaScript's `!undefined` is `true`), `c ? a : b` is `b`, and an `if` on it runs neither
 branch (§6.4).
 
@@ -2600,7 +2639,9 @@ the kinds are `threw`, `fuel`, `memory`, `trap`, `answer`, `effect` and `refused
 `catch (e)` reads it; outside one it ends the handler, and a route answers 500 with the message.
 A call not reached (in a branch not taken) is not made and gives no failure; one handed a value
 that never arrived isn't made either, and gives nothing. Running out of the run's own `max_fuel`
-fails the whole run, which no `catch` holds. A syntax error is caught earlier, at its line in the
+fails the whole run, which no `catch` holds; its caller is answered 500 with what its record says,
+as for each of a run's limits (`the run took more than 4000000000 instructions of js and module
+code in one round (max_fuel)`). A syntax error is caught earlier, at its line in the
 file. Each call is a fresh realm: nothing survives between calls, so two equal calls are equal and
 a run replays.
 
@@ -2653,18 +2694,27 @@ A list method's function may also do things, as a function of the flow may: writ
 send, log, ask a host or start an action (the `restock` sample asks a supplier and keeps a line for
 each item of an order). What it does is made once per item it is applied to, in the order
 JavaScript calls the callback: from the first item; `find`, `findIndex`, `some` and `every` stop at
-the item that decides, `findLast` and `findLastIndex` go from the last, and an item whose function
-gives nothing (where JavaScript's callback would throw) stops the method there, so no item after it
-is applied. A step in the function that fails (`JSON.parse`, a function of the flow's that fails)
-fails the method at that item, as JavaScript's throw goes on through it: no item after it is
-applied, what the items before it did is kept, and the line holding the method fails as any step
-that can fail does, so a `try` around it catches it and, outside one, the handler ends there
-(§6.5a). The writes, sends and log lines land in that order. The list call itself is reached as
+the item that decides, `findLast` and `findLastIndex` go from the last. An item whose function
+merely gives nothing (a field its item hasn't, read with a plain dot) stops nothing: there
+JavaScript's callback returns `undefined` and the method goes on to the next item. A step in the
+function that fails (a read of a field of nothing, a comparison or a sum that can't be made,
+`JSON.parse`, a function of the flow's that fails) fails the method at that item, as JavaScript's
+throw goes on through it: no item after it is applied, what the items before it did is kept, and
+the line holding the method fails as any step that can fail does, so a `try` around it catches it
+and, outside one, the handler ends there (§6.5a). Its message names the item by its place in the
+list, whichever way the method walks it: `orders.filter((o) => o.amount > 100)` given an order
+whose amount is `"120"` third fails with `cannot compare a text with a number, at the 3rd item`,
+and a list in the function names its item of the item (`…, at the 2nd item of the 3rd item`).
+JavaScript's message says no item. Three name none: a `reduce`'s, as the list it walks isn't
+always the one written (without a start it begins at the second item, `reduceRight` at the last);
+a `toSorted` comparator's, given two items in an order JavaScript leaves to the engine; and a
+`JSON.parse` reviver's or a `JSON.stringify` replacer's, given a key and a value. The writes,
+sends and log lines land in that order. The list call itself is reached as
 any step that does something is: below a return that answered, in a branch not taken or an `if`
 not entered, nothing of it is made; bound to a name read only in a branch not taken, it is made,
 as JavaScript makes it. On the canvas the method's step takes a `trigger` input, tied as any such
 step's; when its function has a step that can fail outside a `try`, an output `failed`, the
-failure of the item it stopped at; and, when its function writes, sends or logs, a last output,
+failure of the item it stopped at, its item named; and, when its function writes, sends or logs, a last output,
 `did`: its effects in the order made, which the host performs with the run's others. A function written in place whose answer is
 the write, send or log itself (`xs.map((x) => marks.put(x, x))`, where JavaScript keeps `undefined`
 for each item) is refused: the write goes in a function of the flow's, as a statement, which
@@ -2677,7 +2727,8 @@ time), and every one counts toward the run's `max_requests` (50 by default, 1,00
 before the round is sent: a list of 10,000 items whose function asks a host fails the run with
 nothing sent. Two differences from JavaScript are left: an item whose function starts something and
 then fails stops the items after it only once the start is answered, so theirs are already asked;
-and a `reduce` whose function adds a start's handle to a text stops at the first item.
+and a `reduce` whose function adds a start's handle to a text fails at the first item, as a
+handle is nothing in a flow and a sum with nothing fails (§6.3).
 
 ### 5.10 Effects and statements
 
@@ -2865,11 +2916,39 @@ verified" without exceptions:
 - `ok ? x : undefined` is absent unless `ok` is `true`.
 - `stripe.verify(…).event` is absent when the signature fails, so nothing after it fires.
 
-Where JavaScript differs, Holon's meaning holds: `a.b` on no value is no value, never a thrown
-error (`?.` is accepted and means the same); `{ ...x }` with `x` absent is absent, not `{}`.
+A read of a part of no value fails, as JavaScript's throws a `TypeError`: `a.b` and `a[k]` on a
+missing or null `a` are a failure, "cannot read "b" of nothing" (a step that fails, §6.5a), caught
+by a `try` and answered 500 by a route outside one; so is a method called on one, `a.trim()`
+("cannot read "trim" of nothing", §5.3), and `a?.trim()` is nothing. A part a value hasn't is no failure: `a.b` of a
+record without `b`, of a number or of a text is nothing, as JavaScript's `undefined`, and so is
+`notes[k]` of a key not stored. `a?.b` is nothing where `a` is missing or null, and what follows it
+in its chain is read only where `a` is there, as JavaScript's chain stops: `a?.b.c` is nothing for
+a missing `a` and fails for an `a` without `b`; in parentheses, `(a?.b).c`, the chain is cut and
+`.c` is read wherever its line is. A read of what is always there doesn't fail: the request a
+route is given and its `params`, `query` and `headers` (its `json` is missing where the body
+isn't JSON: `req.json?.name` reads it only where it is), and a record or a list the text builds.
+Where JavaScript differs, Holon's meaning holds: `{ ...x }` with `x` absent is absent, not `{}`.
 Absence is not a value: it cannot be stored, compared or passed to a function. `undefined` is the
-text's word for it, written only as a branch and in `x !== undefined`; `null` is refused. `none()`
+text's word for it, written only as a branch and in `x === undefined` and `x !== undefined`; `null` is refused. `none()`
 is a value (the optional's empty arm) and is unrelated.
+
+A comparison that can't be made fails too, stricter than JavaScript, which converts or answers
+`false`: `a < b` (and `<=`, `>`, `>=`) with a side missing or null, or a number and a text, is a
+failure, "cannot compare nothing with a number" (a step that fails, §6.5a), named `TypeError`.
+`a === b` fails where neither side came, "cannot compare nothing with nothing", so two missing
+values never count as equal; where only one did it is `false`, as JavaScript's. A side written as
+a literal is always there: `x === "admin"`, and a `switch`'s case, never fail. Where a missing
+value should compare as something, the text says which: `(n ?? 0) > 3`.
+
+A calculation that can't be made fails the same way, decided with the comparisons (2026-11-24):
+`+`, `-`, `*`, `/`, `%` and `**` reached with a side missing or null, or of a kind they don't take,
+are a failure, "cannot multiply a number and nothing" (a step that fails, §6.5a), named
+`TypeError`, where JavaScript converts or gives `NaN`: `price * qty` with `qty` missing or `"2"`
+answers 500 outside a `try`, and the catch's answer inside one. `+` with a text and a missing
+side fails too, where JavaScript writes `"undefined"`. A division by zero fails, "cannot divide a
+number by zero", where JavaScript gives `Infinity`, and so does a result past the largest number:
+a flow has no `NaN` and no `Infinity`. Where a missing value should count as something, the text
+says which: `price * (qty ?? 1)`.
 
 ### 6.4 `?:` is a choice
 
@@ -2893,9 +2972,9 @@ route.post("/pay", (req) => {
 })
 ```
 
-With `amount` missing, or a text (`"5000"`, which no number is greater than or less than), the
-comparison has no value: the route answers 404 and starts no payout. JavaScript reads `undefined >
-1000` as false, and would pay. Where a missing value should count as false, the text says so:
+With `amount` missing, or a text (`"5000"`), the comparison can't be made and fails (§6.3): the
+route answers 500, "cannot compare nothing with a number", and starts no payout. JavaScript reads
+`undefined > 1000` as false, and would pay. Where a missing value should count as false, the text says so:
 `if (got.expired ?? false) return …`, as an event that arrived has no `expired`. Under the hood the
 else is guarded by `!c`, where `?:`'s is guarded by `!(c ?? false)`, and what follows a branch that
 returns by its not having returned, which has no value either. A `switch` that returns from a case
@@ -2907,9 +2986,9 @@ Only what the choice needs is run (lazy choices, `docs/L4s/lazy-choices-L4.md`):
 is `true`, and `b` only when it isn't. So a branch not taken asks the host
 nothing: its requests aren't sent, its `await`s don't park the run, its reads aren't made, and a
 function in it isn't entered. `x ?? y` is the same rule: `y` only when `x` is absent, and so are
-`x && y`, `y` only when `x` is `true`, and `x || y`, `y` only when `x` is `false` (§5.6). This
-changes no value, only what runs, but for `&&` and `||`, which now decide without the operand they
-don't run (`false && absent` is `false`). While `c` (or `x`) waits on an answer from the host, the choice waits
+`x && y`, `y` only when `x` counts as true, and `x || y`, `y` only when `x` counts as false or
+has no value (§5.6). This changes no value, only what runs, but for `&&` and `||`, which now decide
+without the operand they don't run (`false && absent` is `false`). While `c` (or `x`) waits on an answer from the host, the choice waits
 too, and decides in the next round. A function's inputs are computed before it is entered, as a
 call's arguments are: `h(go, await api.get(…))` sends the request even if `h` only uses it when
 `go`.
@@ -2970,31 +3049,35 @@ import { flow, route, status } from "holon"
 flow("calc", { deployment: { port: 8116 } })
 
 route.post("/calc", (req) => {
-  const a = req.json.a
-  const b = req.json.b
+  const a = req.json?.a
+  const b = req.json?.b
+  if (typeof a !== "number" || typeof b !== "number" || (req.json.op === "div" && b === 0))
+    return status(400)
   switch (req.json.op) {
     case "add":
-      return a + b ?? status(400)
+      return a + b
     case "sub":
-      return a - b ?? status(400)
+      return a - b
     case "mul":
-      return a * b ?? status(400)
+      return a * b
     case "div":
-      return a / b ?? status(400)
+      return a / b
   }
   return status(400)
 })
 ```
 
-The subject is compared with each case by `equals` (structural, never coerced: `1` is not `"1"`),
-and the first case equal to it is chosen. A case is a literal: a number, a text, `true` or `false`;
+The subject is compared with each case by `strict_equals`, as `===` compares (structural, never
+coerced: `1` is not `"1"`; an absent subject equals no case), and the first case equal to it is
+chosen. A case is a literal: a number, a text, `true` or `false`;
 to test a condition, use `?:` or `if`. Several cases may share a body (`case "s": case "small":`),
 `default`, if there is one, comes last, and each body returns, assigns, or ends with `break`: there
 is no fall-through into another body. A case that breaks, like a subject no case equals, goes on
 after the `switch`.
 
-What makes it a choice: **the chosen case's absence is the switch's.** With `b = 0`, `a / b` has no
-value, and the `"div"` case has none either, so the route answers 400. A chain of `?:` chooses so
+What makes it a choice: **the chosen case's answer is the switch's.** A case with no value leaves
+the switch with none, and a case that fails fails it: `a / b` with `b = 0` can't be made (§6.3),
+which is why the route checks `b` before the switch. A chain of `?:` chooses so
 too (§6.4); it differs from the switch where the subject is absent. The cases not chosen
 don't matter at all, and don't run (§6.4): `"add"` answers `a + b` whatever `a / b` would be. So a
 case may send a request or `await`; only the chosen case's are asked. With the subject absent, the
@@ -3005,32 +3088,49 @@ subject absent, if a case returns, nothing after the `switch` runs, as after an 
 It is sugar: it lowers to `guard(equals(s, p), a)` for each case, chained by `??`, and the
 `default` guarded by none of the cases matching, so a failed case can't fall through to it
 (`docs/L4s/match-L4.md`, which calls it `match`, its name before the switch). The calc route's
-returns fold into one answer: the case's value, `missing: 400`. A `switch` that assigns a `let` in
+returns fold into one answer: the case's value, its status chosen with it (400 past the switch). A `switch` that assigns a `let` in
 each case chooses the name's value the same way.
 
 ### 6.5a `try` is a choice too
 
-A failure is an absence (§6.3), so `try` is a choice on absence: **the try block succeeds when
-every value it makes arrives**. Each binding it makes, each key and value it writes, and each
-answer it returns is tested, where it is reached (`has_value(x)`, true for any value,
-a `NaN` too), and `ok` is all of them. `has_value` is one step, the leaf of that name: true when
-its input arrived, `false`, `0` and `NaN` included, and false when it didn't, so it never gives
-nothing itself; a wait's hold and an `after` test with it too, and a text may call it (`import {
-has_value } from "holon"`). (Until 2026-11-24 the test was two steps, `same_value(x, x) ?? false`,
-drawn on the canvas as a doubled wire into `same_value` and a `default` after it.)
+`try` is a choice on failure: **the try block succeeds where no step in it failed**, as
+JavaScript's does where nothing in it threw. A step that can fail (a parse, a request that got no
+answer, a read of a part of nothing, a throw, a function whose step failed; below) gives its
+failure beside its value, and the block's `ok` is `!has_value(failure)`, where `failure` is the
+first failure of its steps (a `coalesce` of them), nothing where none failed. A value that is
+only missing (a field the body lacks, a read that finds nothing, a function that returned
+nothing) is no failure: the block goes on with it, as JavaScript goes on with `undefined`, and the
+catch doesn't run. Where a missing value should end the block, say so as in JavaScript: `if
+(typeof n !== "number") throw new Error("…")`, or `if (x === undefined) throw …`. `has_value` is
+one step, the leaf of that name: true when its input arrived, `false`, `0` and `NaN` included, and
+false when it didn't, so it never gives nothing itself; a wait's hold and an `after` test with it
+too, and a text may call it (`import { has_value } from "holon"`). (Until 2026-11-24 the test was
+two steps, `same_value(x, x) ?? false`, drawn on the canvas as a doubled wire into `same_value`
+and a `default` after it. Until stage 3, step 4c, the block succeeded when every value it made
+arrived: a missing value ran the catch too, with `e` nothing there.)
 
 A try block runs as JavaScript's does: **each line runs only where the lines above it that can
 fail didn't**, and what the block did above the line that failed is done and kept. A write, a
-send, a start or a request on a line above it is made; one below it isn't. Each name and state key
+send, a start or a request on a line above it is made; one below it isn't, nor one on the line
+right of a part that failed: `fin(req.json.k ?? "none")` calls no `fin` where the body isn't
+JSON, though `??` gives `"none"` there. Such a part, where nothing left of it does or reads
+anything, is bound above the line and the line held to it, as a line below a binding is. Each name
+and state key
 the block changes holds the last value it was given on a line that was reached, so the catch, and
 what follows the `try`, see what the block left, as in JavaScript. A state key written above the
-failing line and again below it keeps the first value. Its returns answer only where `ok` holds.
-The catch block is read under `!ok`, and a name or state key either block changes holds
+failing line and again below it keeps the first value. Its returns answer only where `ok` holds:
+`ok && c` for a return under `if (c)`, `ok` read first, so that the condition of a return below
+the line that failed isn't read, as JavaScript never reaches it (stage 3 step 8: until then `c &&
+ok` was read, and a `c` whose steps the failure held back left the route without an answer, 404,
+where the catch answers). The catch block is read under `!ok`, and a name or state key either block changes holds
 `ok ? tried : caught` after them, as after an `if`. `finally` holds statements tied to neither, made whichever block ran, as JavaScript's are, and
 only where the `try` itself is reached: a `return` above the `try` that answered, or an `if` around
 it not entered, leaves the `finally` unmade too, as it leaves a `try` without a `catch`. (Until
 2026-11-24 a `finally`'s write was made though a `return` above the `try` had answered.) Here,
-`notes[tried_1]` is written only where `note` arrived, and the answer is chosen by `ok`.
+`note.id` is read only where the parse didn't fail, `notes[…]` is written only where neither
+failed (the first failure so far is none), and the answer is chosen by `ok`. (A note with no `id` is kept by no key, and the answer is 201, as in
+JavaScript, which would keep it under the key `"undefined"`; until stage 3 the missing `id` ran the
+catch.)
 
 ```ts
 route.post("/n", (req) => {
@@ -3048,11 +3148,30 @@ is the same unit as (a test says so):
 
 ```ts
 route.post("/n", (req) => {
-  const note = JSON.parse(req.body)
-  const tried_1 = note.id
-  notes[tried_1] = has_value(note) ? note : undefined
-  const ok_1 = has_value(note) && has_value(tried_1)
-  return status(!(ok_1 ?? false) ? 400 : 201, !(ok_1 ?? false) ? "not a note" : "kept")
+  let note
+  let failure
+  try {
+    note = JSON.parse(req.body)
+  } catch (e) {
+    failure = e
+  }
+  const parsed = !has_value(failure)
+  const guard = !has_value(failure) ? true : undefined
+  const guard_2 = (parsed ? parsed : undefined) ? guard : undefined
+  let id
+  let failure_2
+  if (guard_2 !== undefined) {
+    try {
+      id = note.id
+    } catch (e) {
+      failure_2 = e
+    }
+  }
+  notes[guard ? (parsed ? id : undefined) : undefined] = !has_value(coalesce(failure, failure_2))
+    ? note
+    : undefined
+  const ok = !has_value(coalesce(failure, failure_2))
+  return status(!(ok ?? false) ? 400 : 201, !(ok ?? false) ? "not a note" : "kept")
 })
 ```
 
@@ -3068,11 +3187,8 @@ nothing caught was a `return` of nothing: a route answered 404, or what its `?? 
 **`catch (e)`** binds what failed: `{ name, message }` of the first line of the try block that
 failed, as JavaScript's `catch (e)` does. A throw gives `name: "Error"` and its message; a step that
 can fail gives its own fixed words (`SyntaxError`, "JSON.parse: the text is not valid JSON"), the
-same whatever it was handed. Where the catch runs though no line failed (a value the block makes
-didn't arrive, below), `e` is nothing, and so is `e.message`: a record holding it is nothing too,
-and an answer made of it answers 404, so say what to answer there, `e?.message ?? "…"` or
-`e ? … : …`. (In JavaScript a missing value read so throws a `TypeError`, and `e` is never
-nothing; Holon's missing value isn't a failure, §6.5a.)
+same whatever it was handed. The catch runs only where a line failed, so `e` is always what
+failed, as in JavaScript.
 
 ```ts
 route.post("/parse", (req) => {
@@ -3084,12 +3200,12 @@ route.post("/parse", (req) => {
 })
 ```
 
-The try block succeeds where every value it makes arrives and no line of it failed: a failure that
-no value it tests says (`typeof JSON.parse(t)`, which is `"undefined"` where the parse failed, or
-`JSON.parse(t) ?? 0`) runs the catch too, as in JavaScript.
+A failure runs the catch whatever its value is made into: `typeof JSON.parse(t)`, which is
+`"undefined"` where the parse failed, and `JSON.parse(t) ?? 0` run it too, as in JavaScript.
 
 **A step that fails, outside a try.** A step that can fail (`JSON.parse`, `csv_parse`,
-`xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps) ends the handler
+`xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps, and a read of a part
+of no value, `req.json.amount` where the body isn't JSON, §6.3) ends the handler
 where it fails, as JavaScript's throw does: the lines below it run only where it didn't fail, and
 those above it are kept. A line is read left to right, as JavaScript reads it: what the line itself
 does (`state.total = JSON.parse(text).n`, `audit.send(JSON.parse(text))`) is done only where its
@@ -3100,8 +3216,11 @@ file, a mail, a feed, a socket, an action), in a function and in a list method's
 (`{"error": "JSON.parse: the text is not valid JSON"}`). A function's failure is its call's: the
 caller's lines below the call don't run, as JavaScript's exception goes on up, and a `try` with a
 catch around the call catches it. A `try` with a `finally` and no `catch` runs the `finally` and
-lets the failure go on, so the lines after the `try` don't run, and a route answers 500. A step in
-an `if` that isn't entered doesn't run and so doesn't fail, in a function's `try` as elsewhere.
+lets the failure go on, so the lines after the `try` don't run, and a route answers 500. The
+`finally`'s own lines run in order, each where the `finally`'s steps above it didn't fail; where
+one fails, its failure is the one that goes on, whatever the try block did, as JavaScript's last
+throw is. A step in an `if` that isn't entered doesn't run and so doesn't fail, in a function's
+`try` as elsewhere.
 
 ```ts
 function read(text) {
@@ -3241,19 +3360,13 @@ withholds it (what the comparison steered is kept all the same). Whether a route
 answer its caller is a question of its own: an answer a secret reaches or only chooses (`return
 k.startsWith("live_") ? "live" : "test"`) still asks the deploy to approve answering it.
 
-Where this differs from JavaScript, Holon's meaning holds, and each follows from a failure being an
-absence:
+Where this differs from JavaScript, Holon's meaning holds:
 
-- **catch catches absence, not only throws.** A field the try block reads that isn't there, an
-  `if` on one, a request that fails, a `JSON.parse` of what isn't JSON: each is a value that
-  didn't arrive, so the catch runs, where JavaScript would carry on with `undefined` (all but the
-  last two). Give such a value its fallback inside the block (`req.json.kind ?? "plain"`) when its
-  absence isn't a failure.
 - **A call the try block binds is made when the statements before it succeeded,** as
   JavaScript's is: one written after a failure isn't made (until 2026-11-11 it was, unless it read
   what failed). So the requests a try block makes go one after another, each in a round of its
-  own, where elsewhere those that don't read each other go together. Its answer's arriving is part
-  of `ok`, so a failed request reaches the catch.
+  own, where elsewhere those that don't read each other go together. Its failure is part of `ok`,
+  so a failed request reaches the catch.
 - A `return` or `throw` in `finally`, and a `switch` that returns inside a try block, come in
   later slices. A `catch` names its error with a plain name, `catch (e)`; `catch ({ message })`
   is refused.
@@ -3406,7 +3519,6 @@ The error catalogue the reader and the lowering produce, each with the span it p
 | `f` has no input or param `p` / `p` given twice | the name |
 | input `p` can't be left out | the call |
 | a value nobody uses: bind it, or remove it | the statement |
-| `\|\|` takes booleans | the expression |
 | `notes` is read after this run writes to it | the read |
 | `state.k` written twice, in an `if (… !== undefined)` and elsewhere | the second write |
 | `status(…)` and `respond(…)` are a route's answer: return them | the expression |
@@ -3415,7 +3527,7 @@ The error catalogue the reader and the lowering produce, each with the span it p
 | a function computes and never waits; calling another flow's action is a handler's | the `await` |
 | a function written in place whose answer is a write, a send or a log: put it in a function of the flow's, as a statement of its own, and return a value | the function's body |
 | a text the canvas can't write back as the same steps: an action awaiting its own flow's action | the function's name, or the list method its function is given to; else `flow(…)` |
-| a flow too long or deeply nested to be shown back as text (from about 25 early returns in a row, 41 writes each under its own `if`, calls or templates nested 21 deep) | where the text nests deepest |
+| a flow too long or deeply nested to be shown back as text (from about 41 writes each under its own `if`, calls or templates nested 21 deep) | where the text nests deepest |
 | a method's function (`map`'s, `filter`'s…) isn't async | the function |
 | no leaf does `.m(…)`: do it in a `js()` function | the method |
 | a loop | the statement |

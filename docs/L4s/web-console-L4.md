@@ -268,7 +268,8 @@ The Inspector follows the cursor in the text, or the row picked on the canvas.
   after staging the unit (`POST /unit`).
   - It answers a table: run, what came in, was, now, same or differs.
   - A call the deployed version never made has no recorded answer; the row says so.
-  - A draft never deployed reads "No runs to replay yet: deploy it first, or try a request."
+  - A draft never deployed reads "No runs yet to replay the new version on: deploy it first, or try
+    a request."
 - **Settings**: the Deployment panel's groups (server, limits, network, permissions, secrets) for
   the version in this tab. They are deployed with it.
 

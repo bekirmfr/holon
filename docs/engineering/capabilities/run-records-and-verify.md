@@ -29,7 +29,8 @@ why.
 ### An entry
 
 A `LogEntry` holds a run's whole input and output: `seq` (one more per entry, across sessions),
-`prev`, `session`, `at_ms`, `kind` (`request`, `trigger`, `tick`, `file`, `resume`), `route` (the
+`prev`, `format` and `holon` (the shape its line is written in and the Holon that wrote it,
+[Formats](#formats)), `session`, `at_ms`, `kind` (`request`, `trigger`, `tick`, `file`, `resume`), `route` (the
 handler's label), the `request`, the `sourced` values (`Clock`, `Random`, `NetworkIngress`),
 `state_before`, `state_after` (a snapshot's hash in the content store), `commit` (the commit to
 the state it began after and its own, counted under the state's lock: `recorder::Commit`),
@@ -162,6 +163,24 @@ of the deployment's secrets), what was left out or no longer kept, and the deplo
 their head. `holon export <slug>` writes it (`--to`, `--as`, `-o`, `--max-files-bytes`,
 `--without-files`).
 
+### Formats
+
+Each line names the shape it is written in (`format`, `recorder::RECORD_FORMAT`, 1 today) and the
+Holon that wrote it (`holon`, its version): `recorder::Format` and `Writer`, this Holon's on an
+entry it makes, and absent from a line written before lines named them, which reads back as none.
+`holon verify` runs again only the runs whose lines are in the shape it writes. Of any other it
+checks the chain, as of every line, and says which Holon wrote it and that that one checks it
+(`in_another_shape`, a `Rerun::Skipped`: exit 3, never FAILED); a line that doesn't read as this
+Holon's entries is read for its number, its chain and its shape alone (`in_another_shape_heading`).
+The run after such lines isn't checked where it began (`OTHER_SHAPE_BEFORE`): the state it began
+from is theirs to say. A line's format is its say-so, held by the chain and so by a witness's
+head; its writer's version is one of the fields only the chain holds (`NOT_HELD`).
+`RECORD_FORMAT` is raised whenever a line this Holon wrote would no longer check as it did:
+`tests::kept_records` keeps a record of each format in `crates/holon/tests/records/` and fails,
+saying so, when the one of this Holon's format stops checking. The promise that a record stays
+checkable on every later Holon starts at the launch (the owner, 2026-12-26): lines from before
+lines named a format are said to be another Holon's to check.
+
 ### A removed deployment's records
 
 Removing a deployment writes its runs as an export to `<logs>/removed/<slug>-runs-<ms>.json.gz`
@@ -211,7 +230,11 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    `Asserting::at`); the points it waits at; and what it was delivered, each at a point it
    reached waiting (`Waits::event_at`), an approval's decisions replayed by the server's own rules
    (`durable::StoredWaiting::decided_as`: `take`, `Excluded`, the run's starter from its first
-   part's `by`). A node that computed with a secret or a resume token
+   part's `by`); a part that failed before the point it was delivered at (its last try held back
+   at a call before it) is held to the point its earlier part settled waiting at, run again
+   (`Given::waited`), the waiting the server kept; and what its earlier parts were delivered,
+   each event its last earlier part's line holds the same in its own, but at a point that part
+   waits at (the server only adds to them, `durable::ParkedRun::resume`). A node that computed with a secret or a resume token
    can't be computed again; what the log kept for it stands in (`Asserting`), and the report names
    each such node by its leaf and the secrets and tokens it was fed (`given`, `Stood`), by run.
    Not every leaf fed one: those core lists as exact on a mark (`taint::on_a_mark`: the ones that
@@ -221,12 +244,46 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    types, 32 bytes for a hash) and, across the export, to itself (`Taken`): one leaf, the same
    inputs, the same record. A run that failed is run again too, its status aside: what it
    computed, and what its writes made of its state (none, where its error says the commit refused
-   them: `firing::STATE_NOT_WRITTEN`). Runs that can't be run again at all (panicked, no outputs
-   kept for such a node, failed and gets further run again, a file read whose text neither the
-   export nor `--files DIR` holds) are counted, not failed (`Rerun::Skipped`). A run stopped for
-   its memory (`max_memory`) is one of these: what a round holds isn't counted alike on every
-   build (`holon_core::memory`), and verify runs it again with the ceiling's 4 GiB, so it gets
-   further. A request no route
+   them: `firing::STATE_NOT_WRITTEN`). Runs that can't be run again at all (crashed, no outputs
+   kept for such a node, a file read whose text neither the export nor `--files DIR` holds, a
+   line in another format, [Formats](#formats)) are counted, not failed (`Rerun::Skipped`). A run
+   that failed and, run again, gets further than its line says, which names no place a limit
+   stopped it, nothing the server dropped and no busy claim, differs (`SAYS_NO_PLACE`). A run one of its
+   limits stopped (`RunError::limit`) is not one of these: its line says where each limit ran out
+   (`LogEntry::stopped`, `LoggedStop`: the limit, the round, and the step last entered or left
+   before it as `Asking` saw it, and the js and module calls it had asked fuel for, fuel's own
+   call not among them; for requests and time between rounds, before
+   or after the round's calls), and verify runs it again with `run_rounds_stopping`, which makes
+   each limit run out at its place and counts none of them (`Asking::make_stops`: each past as
+   many calls as its line says, so fuel at its call, the others also once the run has asked
+   every read its line kept and reached every event, taking
+   steps one at a time meanwhile so a map's batch doesn't carry it past; memory by
+   `holon_core::memory::stop`), then holds the run to all its line says: its steps exactly, where
+   its limits ran out, its error's words and its answer (`answered_failed`). What a round holds
+   isn't counted alike on every build (`holon_core::memory`), and the steps a build takes may
+   change; neither changes the check. That it ran out there is the server's word, held by the
+   chain, not counted again. A run whose writes and sends the server dropped past a limit it
+   holds them to once the run is over (`firing::past_its_limits`: its file writes, with the
+   files it read; its packs; its mails; its queues' messages) says which, and the number
+   (`LogEntry::dropped`, `LoggedDrop`), as does a part that settled packs as it began to wait
+   past its pack limits (no error: it goes on waiting). Verify runs it to its end and drops it
+   again by the same check (`Held`: the server's own limits as they are, each its deployment or
+   its queue sets at its line's number where `dropped` names it, else at none; `files_read`
+   counts its reads as `folders::reads_a_file` does), clears what it did, and holds it to the
+   same `dropped`, its error's words (a pack limit's in this Holon's words, or in those a record
+   kept before said for the same limit and numbers: `Past::says`) and its answer
+   (`answered_dropped`: a route's caller told a file wasn't written or its packs were past their
+   limits, 500, else answered as the run answers; an action its answer at a failure's status; a
+   block told it failed). Past a limit its
+   deployment or its queue sets, or one of the server's own that such a limit checked before it
+   may have come before (`unchecked_drop`), the export holds no number to check: matched in all
+   else, it reads as failed to check, saying which (`DROPPED`, `PAST_UNHELD`, `PAST_OWN`;
+   `PARKED_DROPPED`, `PARKED_UNHELD`, `PARKED_OWN` for a waiting part's packs, whose limits only
+   its deployment sets). A run that failed at a claim
+   another run held past its wait (`RunError::Busy`, its error in those words) is run again to
+   that claim: `Logged::claim` finds the key held at the claim its line's rounds come to
+   (`busy_at`), and the run is held to all its line says, its answer the server's to such a run
+   (`answered_failed`: 503 for a route's caller, a block told it failed). A request no route
    took and a run turned away (`firing::TURNED_AWAY`) ran nothing: their entries must say so
    (`Rerun::NothingRan`), and the state checks pass over them.
 4. **The states** (`check_states`): each run began from the state the run before it left, and left
@@ -244,7 +301,20 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
 It exits 0 when it all checks (`Report::ok`) and everything was checked (`Report::complete`: every
 run run again, every run's state checked), 1 when it doesn't check, 3 when it checks but some runs
 weren't run again or some states weren't checked (`States::unchecked`), 2 when it can't read the
-export. A run with no run before it here is checked where it began only in an export from the
+export. What it couldn't check, `describe` says in the owner's words (relayed 2026-12-27), all
+made in one place beside it: each reason, which says "it" of one run wherever it is made, with
+the runs put in (`Failed to check: run 4 read …`, `runs 3, 5 and 9 …`, `14 runs (3, 5, 9, …)
+…`), a state's as `Failed to check where run 12 began: …` or `what run 12 left: …` (of several
+runs, `where each of runs 3 and 5 began: …`, as each reason is written of one run), and the one
+last line `INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)`.
+`describe` writes from `Report::shown`, the report with every text taken from the export (each
+field named, so a new one is sorted when it is added) as `shown` makes it: control, direction
+and zero-width characters as their escapes, so an export changed and chained again can't write a
+line of the report or recolour one. A line's writer is printed as advice ("check the export with
+Holon …") only in a version's shape (`a_version`), else as a Holon the record does not name.
+`tests::kept_records::no_text_of_an_export_reaches_the_report_as_it_is` holds both, every text
+of every line poisoned one at a time.
+A run with no run before it here is checked where it began only in an export from the
 log's first line, and only if its line says it began from nothing (`began_from_nothing`: an
 empty state, after no commit); else it is `NONE_BEFORE` (the export begins later) or
 `NOT_FROM_NOTHING`.
@@ -268,8 +338,8 @@ fuel and memory, the run's `run_budget`, and its `max_requests` times its parts 
 its earlier parts' requests again). A replay needs no approval, and runs a version anyone who may
 read the deployment stages (an agent, with its `replay` tool) on up to 200 runs, so it computes no
 more than a person approved for the deployment's own runs. A version asking for more has it once
-deployed; replayed, a run that needs it differs ("it doesn't finish within what the deployment is
-granted"). A run that has missed a request or a read is `cant_tell` whatever it does next, so it
+deployed; replayed, a run that needs it differs ("the new version does not finish within what the
+deployment is granted"). A run that has missed a request or a read is `cant_tell` whatever it does next, so it
 goes no further: `ByRead::claim`, which the host asks before each round it sends, ends it as an
 overtaken run ends. And the replay as a whole is held (`Replays`, on `AppState`): it runs for
 `DEADLINE` (30 s) at most, a run's budget cut to what is left, the runs not reached by then counted
@@ -336,7 +406,7 @@ and in the deploy dialog (`ReplayRuns.tsx`); the sample `price-rules` is the flo
   archives are written as they are read; `holon verify` reads an export whole.
 - **The terminal console lists whole runs** (`…/log?limit=200`, and 50 for a deployment's row):
   past `PAGE_BYTES` it shows the newest that fit.
-- **What only the chain holds** (`NOT_HELD`, audit R26): when a run began and took, when each
+- **What only the chain holds** (`NOT_HELD`, audit R26): which Holon wrote its line, when a run began and took, when each
   step did, its session, its commit's cell and number, its tries, who called it and the grant it
   ran under (by hash) are the server's account; none is made by running the run again, so each is
   held by the chain alone, and so by a witness. A commit's cell and number changed may make
@@ -365,8 +435,34 @@ URL.
 In `tests.rs`, through the routes: `no_line_changed_and_chained_again_passes_as_checked`, the
 class test of forged records (every value of every line of an action's, a request's and an
 approval's exports changed one at a time and the lines chained again, and an approval's decisions
-forged whole: each fails unless it is `NOT_HELD`, and with the witnessed head every one fails;
-none passes saying it checked less); `a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;
+forged whole: each fails unless it is `NOT_HELD` or its format, `ANOTHER_FORMAT`, which reads
+as another Holon's to check; with the witnessed head every one fails; none passes saying it
+checked less); `kept_records::a_kept_record_checks_while_its_format_is_this_holons` (each line
+names its format and writer; the kept record of this format checks whole, and every other, a line
+from before lines named one, one in a later format that doesn't read as an entry, and an export
+of two formats, is said to be another Holon's to check, exit 3, the first run after one unchecked
+where it began); `a_stopped_runs_line_changed_reads_as_forged`, beside it (a run whose `js()`
+calls ran out of the round's fuel: its line, saying where, reads as matched, and every value of it
+changed, and each two neighbouring steps swapped, fails but in a field verify doesn't hold or its
+format; its place taken out, it fails, said so);
+`dropped_runs::a_dropped_runs_line_reads_as_checked_and_changed_as_forged` (runs dropped past
+100 mails and 100 queue messages read as matched, past a deployment's pack and file-write limits
+as failed to check, naming the limit; every value of each line changed but deep in a step or an
+output fails but in a field verify doesn't hold or its format, `dropped` taken out included);
+`dropped_runs::a_run_dropped_however_it_read_reads_as_its_limit_says` (past how many files a run
+may touch, however it read them, a failed read, one too many, a resumed part's and a try after
+one overtaken: failed to check, its count in its error; a pack with no JSON form, and a queue
+message the queue won't take after one it would: failed to check; that message alone: matched;
+a waiting part's packs past its deployment's limit: failed to check);
+`dropped_runs::a_dropped_runs_pack_words_check_in_the_new_words_and_in_the_older` (runs past a
+deployment's pack limits, their records in the new words and in the older: each failed to check,
+saying its record's words; another number in either: fails);
+`tried_again::a_part_held_back_before_its_waits_checks_and_keeps_what_its_earlier_parts_took` (a
+part held back before both its waits: matched; its earlier part's event changed: fails);
+`a_busy_runs_line_reads_as_checked_and_changed_as_forged`
+(a run that waited past `claim_wait`: matched, and every value of its line changed fails but in a
+field verify doesn't hold); `a_line_without_a_read_its_run_makes_reads_as_forged`;
+`a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;
 `exported_runs_verify_and_a_rewritten_log_doesnt` (every run re-runs to its entry; a copy
 re-chained after a change links but that run no longer re-runs; a witnessed head is found only in
 its own copy); `verify_checks_that_each_runs_state_follows_from_the_one_before`;

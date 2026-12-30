@@ -41,7 +41,7 @@ on.feed(trades, async (e) => {
         )
       : undefined
   // None asked, or none given: none added, and the gap is kept as unfetched.
-  const skipped = (page.status === 200 ? JSON.parse(page.body) : undefined) ?? []
+  const skipped = (page?.status === 200 ? JSON.parse(page.body) : undefined) ?? []
   const sizes = skipped.map((t) => t.size)
   volumes[product] = {
     volume: decimal_sum([was.volume, trade.size, ...sizes]),

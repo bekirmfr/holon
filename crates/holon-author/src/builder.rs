@@ -466,9 +466,12 @@ impl FlowBuilder {
         }
         let dst = self.find(to)?;
         let has = |d: &NodeData| d.inputs.iter().any(|p| p.name == input);
-        if !has(&dst.data) && dst.data.variadic && input == next_port_name(&dst.data.inputs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>()) {
+        // A trigger kept last (a calculation's reach, a parse's) stays last: the input grows
+        // before it, named as if it weren't there, as `arity` grows one.
+        let own = dst.data.inputs.len() - usize::from(dst.data.inputs.last().is_some_and(|p| p.name == TRIGGER));
+        if !has(&dst.data) && dst.data.variadic && input == next_port_name(&dst.data.inputs[..own].iter().map(|p| p.name.as_str()).collect::<Vec<_>>()) {
             let ty = dst.data.inputs.first().map(|p| p.ty.clone()).unwrap_or(WType::Any);
-            dst.data.inputs.push(WPort { name: input.into(), ty });
+            dst.data.inputs.insert(own, WPort { name: input.into(), ty });
         }
         if !has(&dst.data) {
             return Err(format!("{} has no input \"{input}\"", dst.data.name));
@@ -519,6 +522,28 @@ impl FlowBuilder {
         unread
     }
 
+    /// Takes node `id` out of the holon being built, with the wires into it, when no wire leaves
+    /// it: a value placed for a name nothing went on to read. Whether it did.
+    pub fn drop_if_unread(&mut self, id: &str) -> bool {
+        let f = self.frame();
+        if f.node(id).is_none() || f.wires_out(id).next().is_some() {
+            return false;
+        }
+        f.nodes.retain(|n| n.id != id);
+        f.wires.retain(|w| w.target != id);
+        f.at.clear();
+        f.into.clear();
+        f.out.clear();
+        for (i, n) in f.nodes.iter().enumerate() {
+            f.at.entry(n.id.clone()).or_insert(i);
+        }
+        for (i, w) in f.wires.iter().enumerate() {
+            f.into.entry(w.target.clone()).or_default().push(i);
+            f.out.entry(w.source.clone()).or_default().push(i);
+        }
+        true
+    }
+
     /// A variadic node given `inputs` inputs, as its "+" adds them.
     pub fn arity(&mut self, node: &str, inputs: usize) -> Result<(), String> {
         let n = self.find(node)?;
@@ -559,6 +584,22 @@ impl FlowBuilder {
         }
         if did {
             n.data.outputs.push(WPort { name: DID.into(), ty: WType::Effect });
+        }
+        Ok(())
+    }
+
+    /// A leaf reached as placed (core's `REACHED_AS_PLACED`: `a === b`, which can fail) placed so:
+    /// its reach taken last, its failure given after its answer.
+    pub fn reached_as_placed(&mut self, node: &str) -> Result<(), String> {
+        let n = self.find(node)?;
+        if !holon_core::REACHED_AS_PLACED.contains(&n.data.name.as_str()) {
+            return Err(format!("{} takes its reach as its catalog entry has it", n.data.name));
+        }
+        if n.data.inputs.last().is_none_or(|p| p.name != TRIGGER) {
+            n.data.inputs.push(WPort { name: TRIGGER.into(), ty: WType::Any });
+        }
+        if !n.data.outputs.iter().any(|p| p.name == holon_core::FAILED) {
+            n.data.outputs.push(WPort { name: holon_core::FAILED.into(), ty: WType::Record });
         }
         Ok(())
     }

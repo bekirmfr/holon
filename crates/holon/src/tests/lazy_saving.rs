@@ -899,10 +899,11 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     let states = report.states.as_ref().unwrap();
     assert_eq!(states.unchecked.get(crate::verify::LOST_AT_START), Some(&vec![0]), "{text}");
     assert_eq!(states.unchecked.get(crate::verify::AFTER_LOST), Some(&vec![1]), "{text}");
-    // In the owner's words (settled 2026-12-11), exactly, as verify says them.
+    // In the owner's words (settled 2026-12-11; each said as "Failed to check where …", 2026-12-27),
+    // exactly, as verify says them.
     for said in [
-        "what it left: the state it saved didn't reach the disk before the server stopped; the next start recorded this in the flow's timeline",
-        "where it began: from the state on disk, after an earlier run whose saved state didn't reach the disk; the next start recorded this in the flow's timeline",
+        "  Failed to check what run 0 left: the state it saved didn't reach the disk before the server stopped; the next start recorded this in the flow's timeline\n",
+        "  Failed to check where run 1 began: from the state on disk, after an earlier run whose saved state didn't reach the disk; the next start recorded this in the flow's timeline\n",
     ] {
         assert!(text.contains(said), "verify says {said:?}: {text}");
     }

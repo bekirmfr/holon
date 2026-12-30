@@ -239,6 +239,31 @@ pub struct Interface {
     pub hidden_inputs: bool,
 }
 
+/// Whether output `port` of step `step` (`body` its kind) is always there where it is read: the
+/// request a route or a websocket is given and its params, query and headers (the host gives each
+/// as a record, empty or not), a route's raw body (a text, empty or not: holon's data.rs
+/// `request_record`; `req.body.toUpperCase()` never throws), the file, mail, feed or queue message a handler is given, a
+/// record or a list the text builds (`{ id: req.json.id }`, `{ ...order, paid: true }`, `[a, b]`),
+/// or a text it builds (`String(x)`, `` `${a}-${b}` ``, `s.concat(t)`), which JavaScript always
+/// makes, whatever is missing in it (a missing value in it is stage 5's: `String(x)` of a missing
+/// `x` is nothing, where JavaScript writes "undefined"), and a value written in place (`"a,b"`,
+/// `5`: a `const`, never null). A read of a part of one
+/// can't fail (stage 3 step 4), as in JavaScript, where `req.params.id`, `m.subject` and
+/// `asked.id` never throw: it is placed as the read that gives nothing where what it reads from is
+/// missing (`missing: nothing`), and the text writes it with a plain `.` all the same (print.rs
+/// `dot`); a method called on one needs no `called_on` step (step 8). Placed so, it ties nothing
+/// to its failure, so the steps after it aren't held to it. An action's input isn't one: `pay(req.json)` may give it nothing; nor is a value
+/// chosen in a branch (`c ? { id } : undefined`), held by its `guard`.
+pub fn always_there(body: &crate::canvas::PlacedBody, step: &str, port: &str) -> bool {
+    use crate::canvas::PlacedBody;
+    match (body, step) {
+        (PlacedBody::Template, "request" | "websocket") => matches!(port, "request" | "params" | "query" | "headers" | "body"),
+        (PlacedBody::Template, "on_file" | "on_mail" | "on_feed" | "on_queue") => true,
+        (PlacedBody::Primitive, "record" | "with_field" | "merge" | "insert" | "list" | "const" | "as_text" | "concat") => true,
+        _ => false,
+    }
+}
+
 pub fn interface(name: &str, params: &[WParam]) -> Option<Interface> {
     use WType::*;
     let request = || WPort::new("request", Record);
@@ -348,7 +373,24 @@ fn add_leaf(store: &mut MapResolver, prim: &str, params: Vec<Param>, inputs: Opt
     put(store, u)
 }
 
-fn composite(children: Vec<Hash>, edges: Vec<Edge>, inputs: Vec<Port>, outputs: Vec<Port>) -> Unit {
+/// A template's composite of `children` wired by `edges`. A read of a part it places
+/// ([`holon_core::PART_READS`], each `missing: nothing`: a template reads what it knows is there)
+/// takes its reach where what it reads came, so it is reached exactly where that came; so does an
+/// operator, a comparison ([`holon_core::COMPARISONS`]: Stripe's "recent enough") or a calculation
+/// ([`holon_core::ARITHMETIC`]), where its first side came, computed only where that came, as it
+/// was.
+fn composite(store: &MapResolver, children: Vec<Hash>, mut edges: Vec<Edge>, inputs: Vec<Port>, outputs: Vec<Port>) -> Unit {
+    for (i, h) in children.iter().enumerate() {
+        let Some(u) = store.resolve(h) else { continue };
+        let UnitBody::Primitive { name } = &u.body else { continue };
+        let (i, trigger) = (i as u32, u.inputs.len().saturating_sub(1) as u32);
+        if !(holon_core::is_part_read(name) || holon_core::is_operator(name)) || edges.iter().any(|e| e.to_child == i && e.to_port == trigger) {
+            continue;
+        }
+        if let Some(from) = edges.iter().find(|e| e.to_child == i && e.to_port == 0).map(|e| (e.from_child, e.from_port)) {
+            edges.push(Edge { from_child: from.0, from_port: from.1, to_child: i, to_port: trigger });
+        }
+    }
     Unit { body: UnitBody::Composite { children, edges }, params: vec![], inputs, outputs }
 }
 
@@ -385,10 +427,10 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
         "request" => {
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
             let mut children = vec![
-                leaf("field", vec![frozen("name", "params")])?,
-                leaf("field", vec![frozen("name", "query")])?,
-                leaf("field", vec![frozen("name", "headers")])?,
-                leaf("field", vec![frozen("name", "body")])?,
+                leaf("field", vec![frozen("name", "params"), frozen("missing", "nothing")])?,
+                leaf("field", vec![frozen("name", "query"), frozen("missing", "nothing")])?,
+                leaf("field", vec![frozen("name", "headers"), frozen("missing", "nothing")])?,
+                leaf("field", vec![frozen("name", "body"), frozen("missing", "nothing")])?,
             ];
             let mut edges = vec![
                 e(B, 0, 0, 0),
@@ -406,7 +448,7 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 children.push(leaf("json_parse", vec![])?);
                 edges.extend([e(3, 0, 4, 0), e(B, 0, 4, 1), e(4, 0, B, 5)]);
             }
-            Ok(composite(children, edges, inputs, outputs))
+            Ok(composite(store, children, edges, inputs, outputs))
         }
 
         // The record, its params and query, and a message's text parsed where the block reads it:
@@ -414,14 +456,14 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
         "websocket" => {
             socket_block(params)?;
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
-            let mut children = vec![leaf("field", vec![frozen("name", "params")])?, leaf("field", vec![frozen("name", "query")])?];
+            let mut children = vec![leaf("field", vec![frozen("name", "params"), frozen("missing", "nothing")])?, leaf("field", vec![frozen("name", "query"), frozen("missing", "nothing")])?];
             let mut edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2)];
             if reads_json {
-                children.push(leaf("field", vec![frozen("name", "text")])?);
+                children.push(leaf("field", vec![frozen("name", "text"), frozen("missing", "nothing")])?);
                 children.push(leaf("json_parse", vec![])?);
                 edges.extend([e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, 3, 1), e(3, 0, B, 3)]);
             }
-            Ok(composite(children, edges, inputs, outputs))
+            Ok(composite(store, children, edges, inputs, outputs))
         }
 
         "stripe_verify" => {
@@ -438,13 +480,13 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
             let pair_children = vec![
                 leaf("split", vec![], None)?,
                 leaf("const", text("="), None)?,
-                leaf("get", vec![], None)?,
-                leaf("get", vec![], None)?,
+                leaf("get", vec![frozen("missing", "nothing")], None)?,
+                leaf("get", vec![frozen("missing", "nothing")], None)?,
                 leaf("const", number("0"), None)?,
                 leaf("const", number("1"), None)?,
                 leaf("insert", vec![], None)?,
             ];
-            let pair = composite(
+            let pair = composite(store, 
                 pair_children,
                 vec![
                     e(B, 1, 0, 0),
@@ -462,22 +504,28 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 acc(),
             );
             // ({want, ok}, piece) → ok once any piece equals want (`v1=<expected>`), each compared
-            // in constant time: what the header's pieces fold into for the signature check.
+            // in constant time: what the header's pieces fold into for the signature check. `ok`
+            // is read as a true or false (`is_truthy`, which it is): read off the record that
+            // holds `want`, it would be taken for the signature itself where `||` passes it on as
+            // JavaScript's does (stage 3), and a true or false of it ends what is made of it.
+            let mut leaf = |prim: &str, p: Vec<Param>, ins: Option<Vec<Port>>| add_leaf(store, prim, p, ins);
             let any_children = vec![
-                leaf("field", vec![frozen("name", "want")], None)?, // 0
+                leaf("field", vec![frozen("name", "want"), frozen("missing", "nothing")], None)?, // 0
                 leaf("secure_equals", vec![], None)?,               // 1
-                leaf("field", vec![frozen("name", "ok")], None)?,   // 2
+                leaf("field", vec![frozen("name", "ok"), frozen("missing", "nothing")], None)?,   // 2
                 leaf("or", vec![], None)?,                          // 3
                 leaf("with_field", vec![frozen("name", "ok")], None)?, // 4
+                leaf("is_truthy", vec![], None)?,                   // 5: ok, a true or false
             ];
-            let any_match = composite(
+            let any_match = composite(store, 
                 any_children,
                 vec![
                     e(B, 0, 0, 0),
                     e(B, 1, 1, 0),
                     e(0, 0, 1, 1),
                     e(B, 0, 2, 0),
-                    e(2, 0, 3, 0),
+                    e(2, 0, 5, 0),
+                    e(5, 0, 3, 0),
                     e(1, 0, 3, 1),
                     e(B, 0, 4, 0),
                     e(3, 0, 4, 1),
@@ -496,19 +544,19 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
             ];
             let mut leaf = |prim: &str, p: Vec<Param>, ins: Option<Vec<Port>>| add_leaf(store, prim, p, ins);
             let children = vec![
-                leaf("field", vec![frozen("name", "headers")], None)?, // 0
-                leaf("field", vec![frozen("name", "stripe-signature")], None)?, // 1
+                leaf("field", vec![frozen("name", "headers"), frozen("missing", "nothing")], None)?, // 0
+                leaf("field", vec![frozen("name", "stripe-signature"), frozen("missing", "nothing")], None)?, // 1
                 leaf("const", text(","), None)?,                       // 2
                 leaf("split", vec![], None)?,                          // 3: the header's pieces
                 leaf("record", vec![], None)?,                         // 4
                 leaf("fold", vec![fn_of(&pair)], None)?,               // 5: … as a record
-                leaf("field", vec![frozen("name", "t")], None)?,       // 6
+                leaf("field", vec![frozen("name", "t"), frozen("missing", "nothing")], None)?,       // 6
                 leaf("const", text("v1="), None)?,                     // 7
-                leaf("field", vec![frozen("name", "body")], None)?,    // 8: the raw body, exactly as sent
+                leaf("field", vec![frozen("name", "body"), frozen("missing", "nothing")], None)?,    // 8: the raw body, exactly as sent
                 leaf("const", text("."), None)?,                       // 9
                 leaf("concat", vec![], Some(three))?,                  // 10: t.body, what Stripe signed
                 leaf("hmac_sha256", vec![frozen("encoding", "hex")], None)?, // 11
-                leaf("field", vec![frozen("name", "ok")], None)?,      // 12: a v1 signature matches
+                leaf("field", vec![frozen("name", "ok"), frozen("missing", "nothing")], None)?,      // 12: a v1 signature matches
                 leaf("json_parse", vec![], None)?,                     // 13: t as a number
                 leaf("subtract", vec![], None)?,                       // 14: its age
                 leaf("const", number(tolerance), None)?,               // 15
@@ -522,6 +570,7 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 leaf("const", vec![frozen("value", "false"), frozen("type", "Boolean")], None)?, // 23
                 leaf("with_field", vec![frozen("name", "ok")], None)?, // 24: {want, ok: false}
                 leaf("fold", vec![fn_of(&any_match)], None)?,          // 25: … over every piece of the header
+                leaf("is_truthy", vec![], None)?,                      // 26: a v1 signature matches, a true or false
             ];
             let edges = vec![
                 e(B, 0, 0, 0),
@@ -552,7 +601,8 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 e(13, 0, 14, 1),
                 e(14, 0, 16, 0),
                 e(15, 0, 16, 1),
-                e(12, 0, 17, 0),
+                e(12, 0, 26, 0),
+                e(26, 0, 17, 0),
                 e(16, 0, 17, 1),
                 e(8, 0, 18, 0),
                 e(B, 0, 18, 1),
@@ -561,13 +611,13 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 e(19, 0, B, 0),
                 e(17, 0, B, 1),
             ];
-            Ok(composite(children, edges, inputs, outputs))
+            Ok(composite(store, children, edges, inputs, outputs))
         }
 
         "every" => {
             period(frozen_value(params, "seconds").unwrap_or(""))?;
             let clock = add_leaf(store, "clock", vec![], None)?;
-            Ok(composite(vec![clock], vec![e(0, 0, B, 0)], inputs, outputs))
+            Ok(composite(store, vec![clock], vec![e(0, 0, B, 0)], inputs, outputs))
         }
 
         "on_file" => {
@@ -580,36 +630,36 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 p.push(frozen("matching", &t.matching));
             }
             let arrival = add_leaf(store, "file_arrival", p, None)?;
-            Ok(composite(vec![arrival], vec![e(0, 0, B, 0)], inputs, outputs))
+            Ok(composite(store, vec![arrival], vec![e(0, 0, B, 0)], inputs, outputs))
         }
 
         "on_mail" => {
             let mail = mail_name(params)?;
             let arrival = add_leaf(store, "mail_arrival", vec![frozen("mail", &mail)], None)?;
-            Ok(composite(vec![arrival], vec![e(0, 0, B, 0)], inputs, outputs))
+            Ok(composite(store, vec![arrival], vec![e(0, 0, B, 0)], inputs, outputs))
         }
 
         "on_feed" => {
             let feed = feed_name(params)?;
             let event = add_leaf(store, "feed_event", vec![frozen("feed", &feed)], None)?;
-            Ok(composite(vec![event], vec![e(0, 0, B, 0)], inputs, outputs))
+            Ok(composite(store, vec![event], vec![e(0, 0, B, 0)], inputs, outputs))
         }
 
         "on_queue" => {
             let queue = queue_name(params)?;
             let message = add_leaf(store, "queue_message", vec![frozen("queue", &queue)], None)?;
-            Ok(composite(vec![message], vec![e(0, 0, B, 0)], inputs, outputs))
+            Ok(composite(store, vec![message], vec![e(0, 0, B, 0)], inputs, outputs))
         }
 
         // What was sent, passed through: the action handler feeds it, the block reads it.
         "action" => {
             action_name(params)?;
-            Ok(composite(vec![], vec![e(B, 0, B, 0)], inputs, outputs))
+            Ok(composite(store, vec![], vec![e(B, 0, B, 0)], inputs, outputs))
         }
 
         // The handler's uncaught failure, passed through to the handler's outputs, where the host
         // reads it by its name ([`UNCAUGHT`]).
-        "uncaught" => Ok(composite(vec![], vec![e(B, 0, B, 0)], inputs, outputs)),
+        "uncaught" => Ok(composite(store, vec![], vec![e(B, 0, B, 0)], inputs, outputs)),
 
         // respond
         _ => {
@@ -674,7 +724,7 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
             if let Some(port) = inputs.iter().position(|p| p.name == "failed").map(|i| i as u32) {
                 let first = children.len() as u32;
                 for (prim, p) in [
-                    ("field", vec![frozen("name", "message")]),
+                    ("field", vec![frozen("name", "message"), frozen("missing", "nothing")]),
                     ("record", vec![]),
                     ("with_field", vec![frozen("name", "error")]),
                     ("record", vec![]),
@@ -700,7 +750,7 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 last = either;
             }
             edges.push(e(last, 0, B, 0));
-            Ok(composite(children, edges, inputs, outputs))
+            Ok(composite(store, children, edges, inputs, outputs))
         }
     }
 }

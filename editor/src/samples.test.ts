@@ -246,12 +246,15 @@ describe("sample flows", () => {
     expect(placed.length).toBe(2);
     const hashes = new Set(placed.map((n) => (n.data.body.kind === "Composite" ? n.data.body.hash : "")));
     expect(hashes.size, "the same unit twice").toBe(1);
-    expect(placed[0].data.inputs.map((p) => p.name)).toEqual(["text"]);
-    expect(placed[0].data.outputs.map((p) => p.name)).toEqual(["slug"]);
+    // Beside them, the trigger it is reached by and its failure: `text.toLowerCase()` reads `text`
+    // first, which can fail (stage 3 step 8).
+    expect(placed[0].data.inputs.map((p) => p.name)).toEqual(["text", "trigger"]);
+    expect(placed[0].data.outputs.map((p) => p.name)).toEqual(["slug", "failed"]);
     const [hash] = hashes;
     const unit = ev.get_unit(hash) as WUnit;
-    const out = ev.eval(buildPreimage(unit), [{ type: "Text", value: "Hello Holon World" }]) as (WValue | null)[];
-    expect(out).toEqual([{ type: "Text", value: "hello-holon-world" }]);
+    const out = ev.eval(buildPreimage(unit), [{ type: "Text", value: "Hello Holon World" }, { type: "Boolean", value: true }]) as (WValue | null)[];
+    expect(out[0]).toEqual({ type: "Text", value: "hello-holon-world" });
+    expect(out[1] ?? null, "no failure").toBeNull();
     expect(doc.units?.length, "its closure travels with the document").toBeGreaterThan(0);
   });
 
@@ -301,11 +304,20 @@ export const run = action((input) => slugify(input).toUpperCase())
     const placed = flowAsNode("shout", saved, ev, "shout-1", { x: 0, y: 0 });
     if (!placed.ok) throw new Error(placed.message);
     expect(placed.node.data.name).toBe("shout");
-    expect([placed.node.data.inputs.length, placed.node.data.outputs.length]).toEqual([1, 1]);
+    // Its input and its answer, and beside them what the text's action fed besides: slugify's
+    // trigger, the guard that holds the upper-casing past slugify's failure, and the failure the
+    // action answers with (`uncaught`), as a body that can fail is lowered (stage 3 steps 6, 8:
+    // `text.toLowerCase()` reads `text` first). A canvas a person draws has none of these.
+    expect([placed.node.data.inputs.map((p) => p.name), placed.node.data.outputs.map((p) => p.name)]).toEqual([
+      ["slugify · text", "slugify · trigger", "guard · value"],
+      ["uppercase · out", "uncaught · uncaught"],
+    ]);
     const body = placed.node.data.body;
     if (body.kind !== "Composite") throw new Error("not a composite");
-    const out = ev.eval(buildPreimage(ev.get_unit(body.hash) as WUnit), [{ type: "Text", value: "Hello Holon" }]) as (WValue | null)[];
-    expect(out).toEqual([{ type: "Text", value: "HELLO-HOLON" }]);
+    const reached = { type: "Boolean" as const, value: true };
+    const out = ev.eval(buildPreimage(ev.get_unit(body.hash) as WUnit), [{ type: "Text", value: "Hello Holon" }, reached, reached]) as (WValue | null)[];
+    expect(out[0]).toEqual({ type: "Text", value: "HELLO-HOLON" });
+    expect(out[1] ?? null, "no failure").toBeNull();
 
     const server = buildSample(samples().find((s) => s.name === "hello-api")!, new Evaluator());
     const refused = flowAsNode("hello-api", server, new Evaluator(), "x", { x: 0, y: 0 });
@@ -324,9 +336,10 @@ export const run = action((input) => slugify(input).toUpperCase())
     const old = nodes.map((n) => (n.data.body.kind === "Primitive" && takesTrigger(n) ? { ...n, data: { ...n.data, inputs: n.data.inputs.filter((p) => p.name !== TRIGGER) } } : n));
     const back = withTriggers(old, edges.filter((e) => e.targetHandle !== TRIGGER), primitive_catalog() as WUnit[]);
     expect(back.nodes.map((n) => n.data.inputs.map((p) => p.name))).toEqual(nodes.map((n) => n.data.inputs.map((p) => p.name)));
-    // Each write in a route's group (wired to its request, however far) is tied to it.
+    // Each write in a route's group (wired to its request, however far) is tied to it: as many
+    // ties as the language makes, a write's, a call's and a read's of a part (stage 3 step 4).
     expect(untiedSinks(back.nodes, back.edges).size).toBe(0);
-    expect(back.edges.filter((e) => e.targetHandle === TRIGGER).length).toBe(3);
+    expect(back.edges.filter((e) => e.targetHandle === TRIGGER).length).toBe(edges.filter((e) => e.targetHandle === TRIGGER).length);
     // A write dropped on its own is flagged, and its fix ties it.
     const write = nodes.find((n) => n.data.name === "store_write")!;
     const dropped = [...back.nodes, { ...write, id: "store_write-99" }];
@@ -384,11 +397,13 @@ export const run = action((input) => slugify(input).toUpperCase())
     expect(opened.nodes.length).toBe(15);
     const boundary = (id: string) => opened.nodes.find((n) => n.id === id)!.data as BoundaryData;
     // slug arrives through the `?? ""` at the call site (a default), author straight from slugify,
-    // the trigger from the route's request, as the route ties it.
+    // the trigger through the guard of the route's early return (`if (req.json?.title ===
+    // undefined || req.json?.author === undefined) return status(400)`): the call is made only
+    // past it. slugify gives its failure too (stage 3 step 8), so its slug is named.
     expect(boundary(BOUNDARY_IN).ports.map((p) => [p.name, p.outside])).toEqual([
       ["slug", ["default"]],
-      ["author", ["slugify"]],
-      ["trigger", ["request.request"]],
+      ["author", ["slugify.slug"]],
+      ["trigger", ["guard"]],
     ]);
     expect(boundary(BOUNDARY_OUT).ports.map((p) => [p.name, p.outside])).toEqual([
       ["put", []],

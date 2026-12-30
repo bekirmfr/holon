@@ -3396,6 +3396,8 @@ mod tests {
             seq: 1,
             prev: t(),
             lost_since: Some(1),
+            format: crate::recorder::Format::default(),
+            holon: crate::recorder::Writer(t().into()),
             session: 1,
             at_ms: 1,
             duration_ms: 1.0,
@@ -3418,6 +3420,8 @@ mod tests {
             uncaught: Some(t()),
             timeline: vec![NodeTiming { path: vec![0], start_us: 0.0, end_us: 1.0, round: 0, outputs: Some(vec![Some(v())]), reason: Some(t()) }],
             rounds: vec![LoggedRound { exchanges: vec![LoggedExchange { path: vec![0], request: v(), response: v(), start_us: 0.0, end_us: 1.0 }] }],
+            stopped: vec![],
+            dropped: Some(crate::recorder::LoggedDrop { limit: t(), max: Some(1), queue: Some(t()) }),
             run_id: t(),
             unit: t(),
             nonce: t(),
@@ -3481,9 +3485,11 @@ mod tests {
         let named: BTreeSet<String> = [
             // The chain, the run's id and what it ran under: hashes and ids the host makes.
             ".prev", ".run_id", ".unit", ".nonce", ".grant", ".state_after", ".commit.cell",
-            // Words the host writes and names the flow's text gives: the kind of run, the route as
-            // the flow names it, each capability, waiting point and state.
-            ".kind", ".route", ".sourced[][]", ".performed[].capability", ".progress[].capability", ".parked[]", ".state_before.{}", ".events.{}",
+            // Words the host writes and names the flow's text gives: the Holon that wrote it, the
+            // kind of run, the route as the flow names it, each capability, waiting point and state.
+            ".holon", ".kind", ".route", ".sourced[][]", ".performed[].capability", ".progress[].capability", ".parked[]", ".state_before.{}", ".events.{}",
+            // The limit past which the server dropped what it did, and the queue it named.
+            ".dropped.limit", ".dropped.queue",
             // Who sent it (a principal's name), and the secrets it was given, by name, version and
             // fingerprint; and what each is held to, a word for where it is kept and a hash the
             // host makes of it under a salt.

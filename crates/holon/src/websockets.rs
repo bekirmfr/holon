@@ -87,6 +87,9 @@ type Closing = (u16, &'static str);
 pub(crate) const PAUSED: Closing = (1001, "the flow was paused or stopped");
 pub(crate) const REMOVED: Closing = (1001, "the flow was removed");
 
+/// What a block's caller is told of a run that failed other than at one of its limits.
+pub(crate) const BLOCK_FAILED: &str = "the WebSocket's block failed: its run log says why";
+
 /// A deployment's open connections, by id: kept across redeploys, as its channels are.
 #[derive(Default)]
 pub(crate) struct Sockets {
@@ -248,7 +251,9 @@ impl Conn {
             _ => DataResponse { status: 204, headers: Vec::new(), body: Vec::new(), subscribe: None, file: None },
         };
         if error.is_some() {
-            answer = DataResponse::json_error(500, "the WebSocket's block failed: its run log says why");
+            // One stopped at one of its limits says which, as a route's (`FiredRun::limit_said`).
+            let said = run.limit_said(error.as_deref()).unwrap_or(BLOCK_FAILED);
+            answer = DataResponse::json_error(500, said);
         }
         // Subscribing to a channel it wasn't granted to let callers subscribe to.
         if let Some(s) = answer.subscribe.as_ref().filter(|s| !permit.allows(&Capability::ChannelRead(s.channel.clone()))) {

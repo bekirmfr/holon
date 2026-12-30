@@ -39,7 +39,7 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
     let mut store = MapResolver::new();
     // Written and read back once: the printer's own check of a canvas's text (print_lines'
     // same_flow) is this comparison, said here in the words of the one who wrote the text.
-    let (text, lines, back) = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
+    let (text, lines, back, checked) = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
         Ok(read) => read,
         // A flow wrong as a whole (two routes on one path, a flow that doesn't build) is refused
         // where it is checked whole, in its own words, which the printer's would only hide.
@@ -62,8 +62,10 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
         },
     })?;
     // A document whose flow doesn't build is refused where it is checked whole, with its own
-    // reason; only the units of one that builds are compared.
-    if let Ok(was) = unit_of(&lowered.doc)
+    // reason; only the units of one that builds are compared (once: the printer compared them
+    // already where it wrote a handler's returns as rows, `checked`).
+    if !checked
+        && let Ok(was) = unit_of(&lowered.doc)
         && unit_of(&back.doc).ok().as_ref() != Some(&was)
     {
         // Every handler and function whose steps the written text reads otherwise, at the first;
@@ -114,7 +116,7 @@ struct Handlers {
 }
 
 /// The handlers' units of `server`, each by its label.
-fn units_by_label(server: &crate::flow::DerivedServer) -> BTreeMap<String, String> {
+pub(super) fn units_by_label(server: &crate::flow::DerivedServer) -> BTreeMap<String, String> {
     let mut units: BTreeMap<String, String> = server.endpoints.iter().map(|e| (format!("{} {}", e.method, e.path), e.hash.clone())).collect();
     let labelled = server.clocks.iter().map(|c| (&c.label, &c.hash)).chain(server.files.iter().map(|f| (&f.label, &f.hash))).chain(server.mails.iter().map(|m| (&m.label, &m.hash)));
     let labelled = labelled.chain(server.feeds.iter().map(|f| (&f.label, &f.hash))).chain(server.queues.iter().map(|q| (&q.label, &q.hash)));
@@ -383,8 +385,9 @@ fn refusal(src: &str, lowered: &Lowered, said: &str) -> LowerError {
 }
 
 /// What the way back writes nests too deep for the reader, or for fmt's layout: each nests what
-/// the text writes in a row (early returns, writes under an `if`, a try's statements) or in each
-/// other (calls, templates, sums, powers), several levels for one of the text's.
+/// the text writes in a row (writes under an `if`; early returns and a try's lines no longer,
+/// since stage 3 steps 4b and 4c) or in each other (calls, templates, sums, powers), several
+/// levels for one of the text's.
 pub(crate) const TOO_DEEP: &str = "this flow is too long or too deeply nested to be shown back as text: split the handler, or name parts of it with a const or a function";
 
 /// Whether a reading's or a layout's mistake says it nests too deep.
@@ -778,8 +781,17 @@ route.websocket("/room/:name", {
             ("a function that fails, a line below its call", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction read(t) {\n  const parsed = JSON.parse(t)\n  ++state.inner\n  return parsed\n}\n\nroute.post(\"/\", (req) => {\n  const got = read(req.json.text)\n  ++state.n\n  return \"end\"\n})\n", None),
             ("an action whose step fails, a line below it", "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nexport const pay = action((input) => {\n  const parsed = JSON.parse(input.text)\n  ++state.n\n  return \"done\"\n})\n\nroute.post(\"/\", (req) => pay(req.json))\n", None),
             ("a clock whose step fails, a line below it", "import { every, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nevery(\"1m\", () => {\n  const parsed = JSON.parse(state.text)\n  state.got = parsed\n})\n", None),
+            ("a function whose effect that can fail comes before its other lines", "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport marks from \"collection:marks\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction both(x) {\n  ++state.f\n  const put = marks.put(\"k\", x)\n  const did = `did ${x}`\n  return { put, did }\n}\n\nfunction parsed(x) {\n  state.p = JSON.parse(x)\n  const put = marks.put(\"p\", x)\n  return put\n}\n\nroute.post(\"/\", (req) => {\n  both(req.text)\n  parsed(req.text)\n  return \"end\"\n})\n", None),
+            ("a switch whose cases return a calculation, below a return", "import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  const a = req.json?.a\n  const b = req.json?.b\n  if (typeof a !== \"number\" || typeof b !== \"number\") return status(400)\n  switch (req.json.op) {\n    case \"add\":\n      return a + b\n    case \"div\":\n      return a / b\n    case \"less\":\n      return a < b\n  }\n  return status(400)\n})\n", None),
             ("a function with a doing line above a step that can fail", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction read(t) {\n  ++state.inner\n  const parsed = JSON.parse(t)\n  return parsed\n}\n\nroute.post(\"/\", (req) => {\n  const got = read(req.json.text)\n  return \"end\"\n})\n", None),
             ("a try with a finally and no catch, its step failing", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } finally {\n    ++state.fin\n  }\n  ++state.after\n  return \"end\"\n})\n", None),
+            // Stage 3 step 4f: a step that can fail in a `finally`, past which its lines below
+            // are (lower.rs `Aside`), its failure the one that goes on.
+            ("a try with a finally whose step can fail", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  let p\n  let q\n  try {\n    p = JSON.parse(req.body)\n    ++state.n\n  } finally {\n    ++state.fin\n    q = decodeURIComponent(req.query.q)\n  }\n  return { p, q }\n})\n", None),
+            // A step that can fail in a `switch` case (a comparison, stage 3 step 5; a calculation,
+            // step 6), the function returning what the cases give: tied to its case, not to the
+            // value the cases join, which `return r` renames it from (ts.rs `Reader::rename`).
+            ("a switch case's comparison and calculation, returned", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction pick(op, v) {\n  let r\n  switch (op) {\n    case \"lt\":\n      r = v < 1\n      break\n    case \"inv\":\n      r = 1 / v\n      break\n    default:\n      r = v\n  }\n  return r\n}\n\nroute.post(\"/\", (req) => pick(req.json.op, req.json.v))\n", None),
             // S2 2c: in a function, a step that can fail in a branch of a `try` with a finally (its
             // failure answered by the function's, no line tied below it) was off the chain, and the
             // finally's line read back past it.
@@ -791,6 +803,23 @@ route.websocket("/room/:name", {
             ("catch (e) in a function, its caller reading what it returns", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction read(t) {\n  try {\n    return JSON.parse(t)\n  } catch (e) {\n    return e.name\n  }\n}\n\nroute.post(\"/\", (req) => read(req.json.text))\n", None),
             ("typeof of a parse in a try", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  try {\n    return typeof JSON.parse(req.json.text)\n  } catch {\n    return \"caught\"\n  }\n})\n", None),
             ("a function that puts, in a choice of a handler, its field read", "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport marks from \"collection:marks\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction both(x) {\n  ++state.f\n  const put = marks.put(\"k\", x)\n  const did = `did ${x}`\n  return { put, did }\n}\n\nroute.post(\"/\", (req) => {\n  const got = req.json.c ? both(\"a\").did : undefined\n  return \"end\"\n})\n", None),
+            // Stage 3 step 4: `e.message` is a read that can fail, so the answer's `c ? a : b`
+            // (the catch's message or the `?.` read below the try) is written in two parts, the
+            // second on a line of its own: the condition, written in each, read back as two steps.
+            ("catch (e) answering with its message, a ?. read below the try", "import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  let mine\n  try {\n    mine = JSON.parse(req.body)\n  } catch (e) {\n    return status(400, e.message)\n  }\n  return mine?.status\n})\n", None),
+            // Stage 3's step of four refusals (hq's piles, 2026-12-19): each taken, its steps written
+            // back as the same. A parameter passed on through the guard the lowering shares it by
+            // (print.rs `prepare`'s captures); a piece holding a step tied to a branch of its own,
+            // above a choice that doesn't choose it (`Block::lift_out_of_branches`: `?.`, `&&`, `?:`
+            // and `??`, and one written in the branch, kept there); a function whose every value
+            // answers a call (`one_value`); a function written in place, one expression
+            // (`read_past_itself`); a function's lines in the chain's order (`chain_in_order`'s
+            // `ahead`).
+            ("a function's parameter read in an arrow and beside it", "import { flow, range, route, text_length } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction codes(nm) {\n  return range(text_length(nm)).map((i) => nm.charCodeAt(i))\n}\n\nroute.post(\"/\", (req) => codes(req.json.name))\n", None),
+            ("a value made before a choice, a step in it in a branch of its own", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction chained(x, s, t) {\n  const v = x?.b.c\n  return t === 1 ? v : s\n}\n\nfunction both(x, s, t) {\n  const v = x && s.n\n  return t === 1 ? v : 0\n}\n\nfunction chosen(x, s, t) {\n  const v = x ? s.n : 0\n  return t === 1 ? v : 1\n}\n\nfunction fallen(x, s) {\n  const sid = x.id ?? `S${s.n + 1}`\n  return x.t === \"\" ? { bad: 1 } : { id: sid }\n}\n\nfunction twice(x, s, t) {\n  const v = x ?? s.n\n  const w = v ?? t.k\n  return t === 1 ? w : 0\n}\n\nfunction inside(x, s, t) {\n  return t === 1 ? (x.id ?? s.n) : 0\n}\n\nroute.post(\"/\", (req) => {\n  const j = req.json\n  return { a: chained(j.x, j.s, j.t), b: both(j.x, j.s, j.t), c: chosen(j.x, j.s, j.t), d: fallen(j.x, j.s), e: twice(j.x, j.s, j.t), f: inside(j.x, j.s, j.t) }\n})\n", None),
+            ("an arrow calling a function whose last list method can fail", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction waits(t) {\n  return (t.plan ?? []).filter((x) => x.state === \"waiting\").map((x) => x.waits.task)\n}\n\nroute.post(\"/\", (req) => req.json.map((t) => waits(t)))\n", None),
+            ("an arrow reading what it uses from around it past a ?? whose fallback can fail", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  const j = req.json\n  return (j.keys ?? []).map((k) => [k, (j.whole ?? {})[k] ?? JSON.parse(\"null\")])\n})\n", None),
+            ("a function's outputs each on a line, in the unit's order and not the chain's", "import { flow, json_stringify, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction misc(a, b) {\n  return { x: (a / 2).toFixed(1), y: json_stringify([1]) === json_stringify([1]), z: b + 1 }\n}\n\nroute.post(\"/\", (req) => misc(req.json.a, req.json.b))\n", None),
         ];
         let mut wrong = Vec::new();
         for (what, src, want) in rows {

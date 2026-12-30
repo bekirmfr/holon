@@ -190,11 +190,12 @@ export function ProblemsTab({ problems, pending = false, checked, failed = "", o
 }
 
 /** What the replay of a draft says for one run, by its outcome: a call it makes that the run
- *  never made has no recorded answer, so the replay can't tell (verify/replay.rs). */
+ *  never made has no recorded answer, so the replay can't tell (verify/replay.rs). Told by the
+ *  words only those reasons end with, "cannot be told offline". */
 export function outcomeSaid(run: RunReplayed): string {
   if (run.outcome === "same") return "same";
   if (run.outcome === "differs") return "differs";
-  return /the run didn't/.test(whyOf(run)) ? "no recorded answer" : "can't tell";
+  return /cannot be told offline/.test(whyOf(run)) ? "no recorded answer" : "can't tell";
 }
 
 /** Replay the draft: the text as it is now, run offline on the deployed flow's newest 20 runs
@@ -255,11 +256,11 @@ export function ReplayDraft({
     };
   }, [shown, ask, replay, slug, unit]);
 
-  if (!deployed || !slug) return <p className="hl-bottom__none">No runs to replay yet: deploy it first, or try a request.</p>;
+  if (!deployed || !slug) return <p className="hl-bottom__none">No runs yet to replay the new version on: deploy it first, or try a request.</p>;
   if (!unit)
     return (
       <p className="hl-bottom__none">
-        It can't be replayed as it is: {why || "it doesn't make a version yet"}.
+        The draft cannot be replayed as it is: {why || "it does not make a version yet"}.
         {onAgain && (
           <>
             {" "}
@@ -284,7 +285,7 @@ export function ReplayDraft({
     <div className="hl-replay-draft">
       <div className="hl-replay-draft__head">
         <span className="hl-replay__summary" aria-label="replay summary">
-          {error ? `It can't be replayed: ${error}` : !replayed ? "replaying…" : replayed.replayed === 0 ? "No runs to replay yet: try a request." : replaySummary(replayed)}
+          {error ? `The new version cannot be replayed: ${error}` : !replayed ? "replaying…" : replayed.replayed === 0 ? `"${slug}" has no runs yet to replay the new version on: try a request.` : replaySummary(replayed, slug)}
         </span>
         <button className="hl-bottom__button" onClick={() => setAgain((n) => n + 1)} disabled={!replayed && !error} title="run the draft on the newest runs again">
           Replay again
@@ -325,7 +326,7 @@ export function ReplayDraft({
       )}
       {replayed && replayed.replayed > 0 && (
         <p className="hl-flow__note">
-          Run offline on the deployed flow's newest {replayed.replayed === 1 ? "run" : `${replayed.replayed} runs`}: each call it makes is answered as that run was answered, and nothing is sent or changed.
+          The new version, replayed on "{slug}"'s last {replayed.replayed === 1 ? "run" : `${replayed.replayed} runs`}, offline: each request it sends and each read it makes is answered as it was for the run, and nothing is sent or written.
         </p>
       )}
     </div>
